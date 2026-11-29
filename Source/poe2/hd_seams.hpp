@@ -37,6 +37,20 @@ int SeamReachOf(float setting);
  */
 int CutTileArt(uint8_t *pixels, int width, int height, int pitch, const uint8_t *cover, int coverWidth, int scale, int reach);
 
+/** @brief A floor picture's rim darker than this share of the art just inside it reads as a black line between two tiles. */
+constexpr float DarkRimShare = 0.72F;
+
+/**
+ * @brief Lightens a floor picture's dark rim: some HD ground art came out of its upscaling with the outermost game pixel
+ * along a slanted edge much darker than the dirt beside it, and two tiles side by side then showed a thin dotted black
+ * line where they meet. Along each slanted edge, where the rim (`scale` pixels deep) is darker than DarkRimShare of the
+ * art just inside it, taken over a few rows so one dark speck doesn't count, the rim takes the colours two game pixels
+ * further in (and the pixel past it too, where that is still as dark). Edges at the picture's own border (where a tile's two halves meet) and art that is dark through are left alone.
+ * @param pixels The picture after CutTileArt, four bytes a pixel: red, green, blue, alpha (255 solid).
+ * @return How many rim pixels were changed.
+ */
+int HealDarkRims(uint8_t *pixels, int width, int height, int pitch, int scale);
+
 /**
  * @brief How a wall or floor piece is lit by its shape, from the light each of its ways of facing takes.
  *

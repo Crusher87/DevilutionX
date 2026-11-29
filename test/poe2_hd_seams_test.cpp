@@ -273,5 +273,58 @@ TEST(HdSeams, DrawnFlatWhereShapeMakesNoDifference)
 	EXPECT_FALSE(hd::ShapeLightShares(shade.data(), all.data(), Ways, 0.01F, 1.F, base, extra.data()));
 }
 
+/** @brief A floor's left half in HD: solid from the slanted edge to the right border, dirt of `dirt` brightness. */
+Picture FloorHalf(uint8_t dirt)
+{
+	Picture picture(64, 62, { 0, 0, 0, 0 });
+	for (int y = 0; y < 62; y++) {
+		const int across = y < 31 ? 4 + 4 * (y / 2) : 4 + 4 * ((61 - y) / 2);
+		for (int x = 64 - across; x < 64; x++)
+			picture.Set(x, y, { dirt, dirt, dirt, 255 });
+	}
+	return picture;
+}
+
+int RimStart(const Picture &picture, int y)
+{
+	int x = 0;
+	while (picture.At(x, y)[3] != 255)
+		x++;
+	return x;
+}
+
+TEST(HdSeams, DarkRimAlongASlantedEdgeIsLightened)
+{
+	Picture picture = FloorHalf(100);
+	// The bottom slanted edge's outermost game pixel came out dark.
+	for (int y = 33; y < 60; y++) {
+		const int x = RimStart(picture, y);
+		picture.Set(x, y, { 40, 40, 40, 255 });
+		picture.Set(x + 1, y, { 40, 40, 40, 255 });
+	}
+	EXPECT_GT(hd::HealDarkRims(picture.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+	// All but the last two rows at the tip, too narrow to tell.
+	for (int y = 33; y < 60; y++) {
+		const int x = RimStart(picture, y);
+		EXPECT_EQ(picture.At(x, y)[0], 100) << y;
+		EXPECT_EQ(picture.At(x + 1, y)[0], 100) << y;
+	}
+}
+
+TEST(HdSeams, EvenDirtAndDarkArtAreLeftAlone)
+{
+	Picture even = FloorHalf(100);
+	const std::vector<uint8_t> before = even.pixels;
+	EXPECT_EQ(hd::HealDarkRims(even.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+	EXPECT_EQ(even.pixels, before);
+	// One dark speck at the edge is the dirt's own.
+	Picture speck = FloorHalf(100);
+	speck.Set(RimStart(speck, 45), 45, { 20, 20, 20, 255 });
+	EXPECT_EQ(hd::HealDarkRims(speck.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+	// Art dark right through, a shadow say, stays dark.
+	Picture dark = FloorHalf(30);
+	EXPECT_EQ(hd::HealDarkRims(dark.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+}
+
 } // namespace
 } // namespace devilution

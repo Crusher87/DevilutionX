@@ -103,6 +103,75 @@ int CutTileArt(uint8_t *pixels, int width, int height, int pitch, const uint8_t 
 	return filled;
 }
 
+int HealDarkRims(uint8_t *pixels, int width, int height, int pitch, int scale)
+{
+	if (pixels == nullptr || width <= 0 || height <= 0 || scale <= 0)
+		return 0;
+	const int depth = scale;
+	const int inner = 2 * scale;
+	const auto pixel = [&](int x, int y) { return pixels + static_cast<ptrdiff_t>(y) * pitch + static_cast<ptrdiff_t>(x) * 4; };
+	const auto brightness = [&](int x, int y) {
+		const uint8_t *p = pixel(x, y);
+		return static_cast<float>(p[0] + p[1] + p[2]) / 3.F;
+	};
+	int changed = 0;
+	// Left edges, then right edges: the rim's first pixel each row, and which way is inwards.
+	for (const int inward : { 1, -1 }) {
+		std::vector<int> rimAt(static_cast<size_t>(height), -1);
+		std::vector<float> rim(static_cast<size_t>(height), 0.F);
+		std::vector<float> inside(static_cast<size_t>(height), 0.F);
+		std::vector<int> reachOf(static_cast<size_t>(height), 0);
+		for (int y = 0; y < height; y++) {
+			int x = inward > 0 ? 0 : width - 1;
+			while (x >= 0 && x < width && pixel(x, y)[3] != 255)
+				x += inward;
+			// No art in the row, or it starts at the picture's border: no slanted edge here.
+			if (x < 0 || x >= width || x == 0 || x == width - 1)
+				continue;
+			// How much solid art the row has from its rim in, as far as is looked at.
+			int solid = 0;
+			while (solid < 2 * depth + 1 + inner && x + inward * solid >= 0 && x + inward * solid < width && pixel(x + inward * solid, y)[3] == 255)
+				solid++;
+			if (solid < 2 * depth + 2)
+				continue;
+			rimAt[y] = x;
+			reachOf[y] = solid;
+			for (int d = 0; d < depth; d++)
+				rim[y] += brightness(x + inward * d, y) / static_cast<float>(depth);
+			// Inside starts a pixel past the rim: some rims run a pixel deeper than a game pixel.
+			for (int d = depth + 1; d < std::min(depth + 1 + inner, solid); d++)
+				inside[y] += brightness(x + inward * d, y) / static_cast<float>(std::min(depth + 1 + inner, solid) - depth - 1);
+		}
+		for (int y = 0; y < height; y++) {
+			if (rimAt[y] < 0)
+				continue;
+			float rimSum = 0;
+			float insideSum = 0;
+			for (int dy = -4; dy <= 4; dy++) {
+				const int ny = y + dy;
+				if (ny < 0 || ny >= height || rimAt[ny] < 0)
+					continue;
+				rimSum += rim[ny];
+				insideSum += inside[ny];
+			}
+			if (insideSum < 1.F || rimSum >= DarkRimShare * insideSum)
+				continue;
+			// The rim takes the colours two game pixels in, and the pixel past it too where it is still as dark.
+			for (int d = 0; d <= depth; d++) {
+				uint8_t *to = pixel(rimAt[y] + inward * d, y);
+				const uint8_t *from = pixel(rimAt[y] + inward * std::min(d + 2 * depth, reachOf[y] - 1), y);
+				if (d == depth && brightness(rimAt[y] + inward * d, y) >= DarkRimShare * (from[0] + from[1] + from[2]) / 3.F)
+					continue;
+				to[0] = from[0];
+				to[1] = from[1];
+				to[2] = from[2];
+				changed++;
+			}
+		}
+	}
+	return changed;
+}
+
 bool ShapeLightShares(const float *shade, const bool *has, size_t count, float flat, float strength, float &base, float *extra)
 {
 	// Too little to see: all its ways of facing within this of each other.

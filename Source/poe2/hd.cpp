@@ -2235,6 +2235,18 @@ void MakeFootParts(SDL_Renderer *renderer, HdArt &art, const std::string &key, S
 }
 
 /**
+ * @brief Whether a tile's picture has its dark rims lightened (feel "rims"): town floors only, drawn as the game's floor
+ * triangles. Dungeon floors are left alone, where a dark line at a flagstone's edge is the art's own grout.
+ * @param whateverTheSetting True asks whether it would be, were feel("rims") on.
+ */
+bool RimsHealed(const std::string &name, const Draw &draw, bool whateverTheSetting = false)
+{
+	if (!whateverTheSetting && !(atmosphere::Setting(atmosphere::Knob::Rims) > 0))
+		return false;
+	return (draw.tile == TileType::LeftTriangle || draw.tile == TileType::RightTriangle) && name.starts_with("tiles/town");
+}
+
+/**
  * @brief A tile's HD art cut to exactly the pixels the game draws for it: the same frame can be drawn as
  * a floor triangle or a full square, and walls near the hero are see-through or half cut away.
  * nullptr when the tile has no HD art.
@@ -2243,9 +2255,13 @@ HdArt *MaskedArt(SDL_Renderer *renderer, const std::string &name, const Draw &dr
 {
 	// feel("seams"): how far the picture's see-through pixels are filled; a changed setting makes the pictures anew.
 	const int seamReach = SeamReachOf(atmosphere::Setting(atmosphere::Knob::Seams));
+	// feel("rims"): a town floor's dark rim is lightened as its picture is made (HealDarkRims).
+	const bool healRims = RimsHealed(name, draw);
 	std::string key = name + "#" + std::to_string(static_cast<int>(draw.mask)) + "/" + std::to_string(static_cast<int>(draw.tile)) + "/" + std::to_string(draw.height);
 	if (seamReach != SeamReach)
 		key += "~" + std::to_string(seamReach);
+	if (!healRims && RimsHealed(name, draw, true))
+		key += "~rims";
 	auto [it, inserted] = Art.try_emplace(key);
 	HdArt &art = it->second;
 	if (!inserted && !art.waiting)
@@ -2273,6 +2289,8 @@ HdArt *MaskedArt(SDL_Renderer *renderer, const std::string &name, const Draw &dr
 		// Cut to the game's shape, and solid wherever the game's tile is: a picture a little see-through at its edge let
 		// the black under the world show as a thin line between two tiles. Once, as the picture is made.
 		CutTileArt(static_cast<uint8_t *>(surface->pixels), surface->w, surface->h, surface->pitch, raster.alpha.data(), raster.width, Scale, seamReach);
+		if (healRims)
+			HealDarkRims(static_cast<uint8_t *>(surface->pixels), surface->w, surface->h, surface->pitch, Scale);
 		const int lastFlowing = raster.cycles ? LastFlowingColour() : 0;
 		if (lastFlowing > 0)
 			art.flow = FindFlow(surface, raster, lastFlowing);
@@ -3095,12 +3113,13 @@ constexpr float SkyShade = 0.5F;
 /** @brief How high a game pixel up the screen stands, in tiles (see ViewLean). */
 constexpr float RisePerPixel = 1.F / (ViewLean * TileAcross);
 /**
- * @brief Tristram's fires burn low (the forge's coals, the hearth behind the tavern's door), so their light reaches the
- * walls round them but not the roofs above: it fades out from this high up a wall (in tiles above its floor) over this
- * much more, and higher up there is only the sky's light.
+ * @brief Tristram's fires burn low (the forge's coals, the hearth behind the tavern's door, the lamps in the windows), so
+ * their light reaches the walls round them but not the roofs above: it fades out from this high up a wall (in tiles above
+ * its floor) over this much more, and higher up there is only the sky's light. Reaching higher, the light of the lit
+ * windows lay on the eaves above them in blocks a tile wide (Curtis 2026-11-29: lines on nearly every roof).
  */
-constexpr float FireLightHigh = 1.2F;
-constexpr float FireLightFade = 1.6F;
+constexpr float FireLightHigh = 0.9F;
+constexpr float FireLightFade = 0.3F;
 /**
  * @brief The heroes' own glows are the light the game gives every hero to see by, kept as bright as the game has them. A
  * real fire or spell would outshine such a glow many times over, so inside the shadow of a light at least StrongLight
@@ -6075,6 +6094,19 @@ int FrontTileBelow(const Draw &draw)
 	return std::max(inFront - 1, 0) * Step;
 }
 
+/**
+ * @brief Whether a piece is drawn by a tile inside a house: a tile you can't walk on, that doesn't stop light (not an
+ * outer wall), with more of the house in front of it down the screen. Nothing of such a tile shows but the roof's
+ * outside (a tree or a rock has open ground in front of it instead).
+ */
+bool InsideHouse(const Draw &draw)
+{
+	if (!TileHasAny(draw.cell, TileProperties::Solid) || light::Blocks(draw.cell.x, draw.cell.y))
+		return false;
+	const Point front = IsRightColumn(draw) ? draw.cell + Displacement { 1, 0 } : draw.cell + Displacement { 0, 1 };
+	return InDungeonBounds(front) && TileHasAny(front, TileProperties::Solid);
+}
+
 /** @brief How much further down than its own floor an overhead piece counts its height from: enough that all of it is above the fires' light. */
 constexpr int OverheadBack = 4 * TILE_HEIGHT;
 
@@ -6086,6 +6118,8 @@ constexpr int OverheadBack = 4 * TILE_HEIGHT;
  */
 bool OverheadPiece(const Draw &draw)
 {
+	if (InsideHouse(draw))
+		return true;
 	// How high the piece's bottom is above its tile's floor, in game pixels.
 	const float rise = static_cast<float>(draw.tileOrigin.y - (draw.y + draw.height - 1)) - HalfTileHeight;
 	if (rise < HalfTileHeight)
@@ -6098,6 +6132,18 @@ bool OverheadPiece(const Draw &draw)
 	return draw.cell == SmithyShedCorner && !IsRightColumn(draw);
 }
 
+/** @brief How high a piece's bottom is (tiles), above the floor `back` game pixels further up the screen than its own tile's. */
+float RiseOf(const Draw &draw, int back)
+{
+	return (static_cast<float>(draw.tileOrigin.y - back - (draw.y + draw.height - 1)) - HalfTileHeight) * RisePerPixel;
+}
+
+/** @brief How high a town tile piece's bottom is (tiles) above the floor its fires' light is measured from. */
+float FireRise(const Draw &draw)
+{
+	return RiseOf(draw, OverheadPiece(draw) ? -OverheadBack : -FrontTileBelow(draw));
+}
+
 /**
  * @brief In town, takes the fires' light off the part of a piece higher up than it reaches (FireLightHigh), leaving the
  * sky's. The piece stands on a tile whose floor is drawn `back` game pixels further up the screen than its own tile's.
@@ -6106,7 +6152,7 @@ void FireLightUp(Shading &shading, const Draw &draw, int back)
 {
 	if (leveltype != DTYPE_TOWN)
 		return;
-	const float bottom = (static_cast<float>(draw.tileOrigin.y - back - (draw.y + draw.height - 1)) - HalfTileHeight) * RisePerPixel;
+	const float bottom = RiseOf(draw, back);
 	const float keepBottom = FireLightKept(bottom);
 	const float keepTop = FireLightKept(bottom + static_cast<float>(draw.height) * RisePerPixel);
 	if (keepBottom >= 1 && keepTop >= 1)
@@ -6456,6 +6502,17 @@ bool DrawShapedCorpse(SDL_Renderer *renderer, const Draw &draw, float toLogical,
 	return true;
 }
 
+/**
+ * @brief A town piece drawn for a tile that is part of a house (or any other thing that stands in the way): it takes no
+ * light by its shape. The lowest pieces of a roof are drawn as the floor of the tiles under it, so they took the light
+ * on the ground there, from the hero's light and the lamps, and showed it on the thatch in blocks a tile wide; lit
+ * higher up, the same (Curtis 2026-11-29: lines on nearly every roof, gone with feel("tileshapes") at 0).
+ */
+bool OnTownHouse(const Draw &draw)
+{
+	return leveltype == DTYPE_TOWN && TileHasAny(draw.cell, TileProperties::Solid);
+}
+
 /** @brief How high up a wall its light by shape is worked out, in tiles (its middle, about a hero's height). */
 constexpr float WallShapeMiddle = 0.5F;
 
@@ -6473,6 +6530,12 @@ bool TileShapeLightFor(const Draw &draw, const DrawTexture &art, TileShapeLight 
 		return false;
 	const float strength = std::clamp(atmosphere::Setting(atmosphere::Knob::TileShapes), 0.F, 2.F);
 	if (strength <= 0)
+		return false;
+	// A roof in town is lit by the sky alone (FireLightUp): worked out from the lamps round its tile, its shape's light
+	// lay on it in blocks a tile wide.
+	if (leveltype == DTYPE_TOWN && !floor && FireLightKept(FireRise(draw)) <= 0)
+		return false;
+	if (OnTownHouse(draw))
 		return false;
 	const bool right = IsRightColumn(draw);
 	float wx = static_cast<float>(draw.cell.x);
@@ -6631,6 +6694,8 @@ bool FloorShapesAt(const Draw &draw, const DrawTexture &art, const LightPoint *p
 		return false;
 	const float strength = std::clamp(atmosphere::Setting(atmosphere::Knob::TileShapes), 0.F, 2.F);
 	if (strength <= 0)
+		return false;
+	if (OnTownHouse(draw))
 		return false;
 	ShapeExtra against;
 	for (int i = 0; i < count; i++) {
@@ -8180,8 +8245,12 @@ void RenderRecorded(SDL_Renderer *renderer, Size worldSize, Size logicalSize)
 		// feel("seams") changed: each tile's picture is looked up again, and made anew for the new setting (MaskedArt).
 		static int seamReach = SeamReach;
 		const int now = SeamReachOf(atmosphere::Setting(atmosphere::Knob::Seams));
-		if (now != seamReach) {
+		// And feel("rims") the same.
+		static bool rims = true;
+		const bool rimsNow = atmosphere::Setting(atmosphere::Knob::Rims) > 0;
+		if (now != seamReach || rimsNow != rims) {
 			seamReach = now;
+			rims = rimsNow;
 			ArtChoices.clear();
 		}
 	}
