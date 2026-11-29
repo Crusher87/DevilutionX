@@ -11868,8 +11868,8 @@ void DrawLampGlow()
 		// Drawn over everything, so above its light it would lie over the roof's edge over a window or door, and over the
 		// smithy's roof in front of the forge (Curtis 2026-11-28: the roofs over the lit houses looked odd). The eaves keep
 		// the lit air under them: the glow stays round the opening and below it, and the forge's lies low in its shed.
-		const float up = lamp.sheltered ? 0.12F : (lamp.window ? 0.3F : 0.45F);
-		const Vec centre = lamp.sheltered ? at + Vec { 0, radius * 0.35F } : at;
+		const float up = lamp.sheltered ? 0.3F : (lamp.window ? 0.3F : 0.45F);
+		const Vec centre = lamp.sheltered ? at + Vec { 0, radius * 0.85F } : at;
 		BlurredDisc(Haze, centre, radius, LampColour(lamp), glow * std::min(lamp.strength, 1.6F), up);
 	}
 }
