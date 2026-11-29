@@ -29,9 +29,7 @@ town	lens_storm_high	2		And in the heaviest downpour: 2 twice what the switch sa
 town	lens_panels	1		Water running down the screen over the game's panels (bottom bar, character, inventory and so on), as on a real window ledge (Curtis 2026-11-28): it is drawn into the corner along a panel's top edge as a thin line, spills over at one spot, runs down leaving a darker wet track that later water follows, and hangs at the lower edge before it drips off. 0 off (water goes behind them), 1 as is, 2 twice as easy to see. Rain never lands on them.
 town	lens_ledge	1		How much water gathers at a panel's top edge before it spills over: 0.5 spills soon, 1 as is, 2 holds back a lot.
 town	lens_wet	1		How much darker a panel looks where water has run down it (wet stone darkens): 0 not at all, 1 a third darker, 2 much darker.
-town	wet_shine	1		How bright the lamps and lit windows shine back off wet ground (ideas 23 and 14): 0 none, 1 strong. The ground gets wet as it rains and dries in a few minutes after.
-town	wet_mirror	0.35		How bright the lights' mirror images are in wet ground (each lit window shows as its own panes upside down at the foot of its wall, a doorway as a tall patch of firelight, a lamp as a small streak). 0 none, 0.35 as is, 0.6 bright.
-town	window_patch	0.3		How bright the shape of light each lit window and doorway lays on the ground in front of it is (feel windowlight). 0 none, 0.3 as is, 0.6 twice as bright.
+town	window_patch	0.3		How bright the glow each lit window lays on the ground in front of it is (feel windowlight). 0 none, 0.3 as is, 0.6 twice as bright.
 town	crack_glow	1		The Hell crack (the way down to Hell by Pepin's): how bright its fire glows on the ground, rolling along it and breathing. 0 none, 1 as is, 2 twice as bright.
 town	crack_smoke	1		How much dark smoke curls up out of the Hell crack. 0 none, 1 as is, 2 twice as much.
 town	crack_ash	1		How much ash drifts down round the Hell crack. 0 none, 1 as is, 2 twice as much.
@@ -57,7 +55,7 @@ town	cathedral_mist_alpha	3		How thick that mist is against the mist by the stre
 town	descent_open_ms	480		How long the dark takes to open out again on the new floor after stairs down (idea 49), in milliseconds. The closing takes as long as the fade between floors does anyway.
 town	glow_alpha	0.2		How bright the wide soft glow in the air round the lamps, lit windows, forge and doors is (idea 66). 0 none, 0.4 twice as bright.
 town	glow_size	1		How wide that glow is: 1 normal, 1.5 half as wide again.
-town	shaft_alpha	0.45		How bright the shaft of lit air out of the tavern and cathedral doors is (idea 66). 0 none, 0.2 the quiet setting.
+town	shaft_alpha	0.45		How bright the shaft of lit air out of the cathedral door and the forge is (idea 66; not the tavern door since 11-29). 0 none, 0.2 the quiet setting.
 town	shaft_reach	1		How far out the shaft runs: 1 normal, 0.5 half as far.
 town	reflect_alpha	1.2		How strongly a hero or townsperson standing by the stream shows in the water in front of their feet (idea 66). 0 none, 0.5 faint, 1 as bright as they are.
 town	reflect_reach	130		How far down from the feet the reflection runs before it has faded out, in game pixels (a hero is about 80 tall).

@@ -71,7 +71,7 @@ constexpr std::array<KnobInfo, NumKnobs> Knobs { {
 	{ "farglow", 1.F, "caverns with lava are dim orange far off, not black (idea 32)" },
 	{ "rainsky", 1.F, "the evening is darker while it rains, so lamps and windows stand out (idea 23)" },
 	{ "lightning", 1.F, "lightning lights the town from the sky for a moment, never a white screen (idea 23)" },
-	{ "wet", 1.F, "wet ground shines under the lamps, puddles ring, roofs drip after rain (ideas 23 and 14)" },
+	{ "wet", 1.F, "puddles ring and roofs drip after rain (ideas 23 and 14; the shine off wet ground was taken out 2026-11-29, Curtis: remove it entirely)" },
 	{ "fog", 1.F, "low mist along Tristram's stream and between the graves (idea 18)" },
 	{ "water", 1.F, "the stream and the fountain glint and move, the fountain splashes (idea 19)" },
 	{ "wind", 1.F, "dead leaves blow over the ground with the wind, more in a storm (idea 20)" },
@@ -110,7 +110,7 @@ constexpr std::array<KnobInfo, NumKnobs> Knobs { {
 	{ "hellcrack", 1.F, "town: the crack by Pepin's, the way down to Hell, glows and breathes, lights the ground and people round it red, sends up dark smoke with ash drifting down, the air over it wavers in the heat, it steams in the rain, now and then surges, and now and then a shadow slides along under its glow; 2 twice as much, 0 as the art has it" },
 	{ "wallfoot", 1.F, "the foot of a wall or a door and the floor in front of it each take their own light, pixel by pixel, so no step in the light shows across them; 0 cuts them along the floor's edge as before (also off with lightseams 0; works with Atmosphere off)" },
 	{ "rims", 1.F, "town: a few HD ground pictures have a dark rim along one edge that showed as a dotted black line between two tiles; it is lightened as the picture loads (Curtis 11-29); 0 shows the art as it is (works with Atmosphere off)" },
-	{ "windowlight", 1.F, "town: each lit window and doorway lays its own shape of light on the ground in front of it, panes and frame and all, wet or dry (Curtis 11-29, his pick 7); 2 twice as bright, 0 none" },
+	{ "windowlight", 0.F, "town: each lit window lays a soft glow on the ground in front of it, worked out from that window's own size, height and facing (Curtis 11-29, his pick 7, redone by hand after his notes). OFF until he has seen the pictures; 1 on, 2 twice as bright" },
 } };
 
 /** @brief feel()'s settings, kept until the game closes. */

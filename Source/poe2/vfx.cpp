@@ -4511,10 +4511,49 @@ void FindHellCrack()
 			best = mine;
 		}
 	}
+	// The crack's red shows in pieces with dark rock between (where its far side is wall, not floor): the groups of a
+	// few patches or more lying close enough to it, one after another, are more of it (Curtis 2026-11-29, pic9: the
+	// effect stopped short of the crack's far end).
+	std::vector<std::vector<Vec>> members(static_cast<size_t>(groups));
+	for (const auto &[cell, id] : group) {
+		const std::array<float, 4> &sum = patches[cell];
+		members[static_cast<size_t>(id)].push_back(Vec { sum[0], sum[1] } * (1 / sum[3]));
+	}
+	std::vector<bool> joined(static_cast<size_t>(groups), false);
+	if (best >= 0)
+		joined[static_cast<size_t>(best)] = true;
+	constexpr float JoinReach = 40;
+	for (bool more = true; more;) {
+		more = false;
+		for (int g = 0; g < groups; g++) {
+			const std::vector<Vec> &mine = members[static_cast<size_t>(g)];
+			if (joined[static_cast<size_t>(g)] || mine.size() < 3)
+				continue;
+			bool near = false;
+			for (int o = 0; o < groups && !near; o++) {
+				if (!joined[static_cast<size_t>(o)])
+					continue;
+				for (const Vec &a : mine) {
+					for (const Vec &b : members[static_cast<size_t>(o)]) {
+						if (Length(a - b) <= JoinReach) {
+							near = true;
+							break;
+						}
+					}
+					if (near)
+						break;
+				}
+			}
+			if (near) {
+				joined[static_cast<size_t>(g)] = true;
+				more = true;
+			}
+		}
+	}
 	float weight = 0;
 	Vec middle {};
 	for (const auto &[cell, id] : group) {
-		if (id != best)
+		if (id < 0 || !joined[static_cast<size_t>(id)])
 			continue;
 		const std::array<float, 4> &sum = patches[cell];
 		const float heat = std::clamp(sum[2] / sum[3] * std::min(sum[3] / (PatchArea * 0.6F), 1.F), 0.2F, 1.F);
@@ -4585,16 +4624,39 @@ float CrackGlow(float along, float surge)
 	return (0.55F + 0.55F * roll + 0.2F * stir + 1.1F * surge) * (1 - CrackShadow(along));
 }
 
-/** @brief The crack's hot parts, chosen as often as they're hot: where embers, smoke and steam come out of it. */
+/**
+ * @brief A place along the crack, from its middle (-half to half), chosen the way its smoke and ash come out of it:
+ * most out of the middle and less towards its thin ends, about 5, 10, 70, 10 and 5 in a hundred from end to end
+ * (Curtis 2026-11-29, pic9).
+ */
+float RandomCrackAlong()
+{
+	static constexpr std::array<float, 5> Shares { 0.05F, 0.10F, 0.70F, 0.10F, 0.05F };
+	float pick = Random(0, 1);
+	size_t fifth = 0;
+	while (fifth + 1 < Shares.size() && pick >= Shares[fifth]) {
+		pick -= Shares[fifth];
+		fifth++;
+	}
+	const float from = -1 + 0.4F * static_cast<float>(fifth);
+	return HellCrack.half * (from + Random(0, 0.4F));
+}
+
+/** @brief The crack's hot part nearest a place along it chosen by RandomCrackAlong: where smoke and steam come out of it. */
 const CrackHeat &RandomCrackHeat()
 {
 	const std::vector<CrackHeat> &hot = HellCrack.hot;
-	for (int tries = 0; tries < 4; tries++) {
-		const CrackHeat &h = hot[static_cast<size_t>(Random(0, static_cast<float>(hot.size()) - 0.001F))];
-		if (Random(0, 1) < h.heat)
-			return h;
+	const float along = RandomCrackAlong();
+	size_t nearest = 0;
+	float closest = std::numeric_limits<float>::max();
+	for (size_t k = 0; k < hot.size(); k++) {
+		const float d = std::abs(hot[k].along - along) + Random(0, 4);
+		if (d < closest) {
+			closest = d;
+			nearest = k;
+		}
 	}
-	return hot[static_cast<size_t>(Random(0, static_cast<float>(hot.size()) - 0.001F))];
+	return hot[nearest];
 }
 
 /** @brief Smoke and ash out of the crack, steam where the rain falls into it, now and then a surge from below, and now and then a shadow passing under it. */
@@ -4654,7 +4716,7 @@ void EmitHellCrack(float ms)
 	// Ash: pale flakes drifting down round it out of the smoke, settling on the ground for a moment before they're gone.
 	const float ash = strength * atmosphere::Value("crack_ash", 1);
 	for (int i = Occurrences(3.5F * size * ash, ms); i > 0; i--) {
-		const float side = Random(-1, 1) * (crack.half + 50);
+		const float side = RandomCrackAlong() * (crack.half + 50) / std::max(crack.half, 1.F);
 		Particle p;
 		p.pos = crack.middle + crack.way * side + Vec { Random(-30, 30), Random(-18, 18) };
 		p.z = Random(50, 120);
@@ -4999,6 +5061,11 @@ struct LensRun {
 	 */
 	bool hanging = false;
 	bool hung = false;
+	/**
+	 * @brief Let go of a panel's lower edge, it drips: it falls clear of the glass, quicker and quicker, and touches
+	 * nothing until it lands on the top of a panel below or falls out of sight (Curtis 2026-11-29, pic11).
+	 */
+	bool falling = false;
 	float hangLeft = 0;
 	float bottom = 0;
 	/** @brief The wet track it leaves on a panel's face: its number, how far until its next point, and that point's number. */
@@ -5585,6 +5652,37 @@ void LensEndRun(LensRun &run, int slot)
 void LensAdvanceRun(LensRun &run, int slot, float dt, float unit, float drying, float wind)
 {
 	run.age += dt;
+	if (run.falling) {
+		// Dripped off a panel: it falls under its own weight, clear of the glass, and nothing on the glass slows it,
+		// joins it or is left behind it. It wobbles from the snap for a moment, round to long and back.
+		run.speed += unit * 6000 * dt;
+		const float moved = run.speed * dt;
+		const float front = run.y + run.shown;
+		if (LensPanelHolds(run.x, front + moved)) {
+			// It lands on the top of a panel below and joins the water lying along that edge.
+			float top = std::floor(front / LensPanelCell) * LensPanelCell;
+			while (top < front + moved && !LensOnPanel(run.x, top + LensPanelCell * 0.5F))
+				top += LensPanelCell;
+			LensFeedLedge(run.x, top, run.r * run.r * run.r, unit);
+			LensEndRun(run, slot);
+			return;
+		}
+		run.y += moved;
+		run.travelled += moved;
+		run.pathGap += moved;
+		if (run.pathGap >= unit * 0.7F) {
+			run.pathGap = 0;
+			run.pathX[run.pathAt] = run.x;
+			run.pathY[run.pathAt] = run.y;
+			run.pathAt = (run.pathAt + 1) % LensRun::PathSize;
+			run.pathCount = std::min(run.pathCount + 1, LensRun::PathSize);
+		}
+		run.swell += ((run.r - run.shown) * 2600 - run.swell * 30) * dt;
+		run.shown = std::max(run.shown + run.swell * dt, 0.F);
+		if (run.y - run.shown * 3.2F > LensHeight)
+			LensEndRun(run, slot);
+		return;
+	}
 	// Water runs down glass in darts: it goes a stretch, quicker and slower as the glass lets it, then is caught and
 	// all but stands for a moment (longer the lighter it is) before its weight pulls it free again. Down a panel's face,
 	// which is rougher than glass, it goes slower and is caught more often.
@@ -5687,16 +5785,36 @@ void LensAdvanceRun(LensRun &run, int slot, float dt, float unit, float drying, 
 	} else if (run.hanging) {
 		run.hangLeft -= dt;
 		if (run.hangLeft <= 0) {
-			// It lets go and runs on down the glass, leaving a little of itself hanging at the edge.
+			// It drips off (Curtis 2026-11-29, pic11: "drip off instead of continuing to run down"). As a drop hanging
+			// under an edge does once it is too heavy for the water's skin to hold: its neck thins and snaps, the drop falls
+			// clear of the glass, wobbling as it goes, a tiny drop from the snapped neck falls after it, and a little of
+			// the water stays hanging at the edge.
 			run.hanging = false;
 			run.panel = false;
-			run.speed = unit * 30;
+			run.falling = true;
+			run.speed = unit * 12;
 			run.holdLeft = 0;
-			run.goLeft = unit * Random(40, 120);
+			run.pathCount = 0;
+			run.pathGap = 0;
+			run.swell = -run.r * 40;
 			const float left = run.r * 0.3F;
 			run.r = std::cbrt(std::max(run.r * run.r * run.r - left * left * left, 0.F));
 			if (LensWater *piece = LensPut(run.x, run.bottom + left * 0.5F, left, Random(4000, 9000), LensKind::Pearl))
 				piece->run = static_cast<int8_t>(slot);
+			for (int i = 0; i < LensMostRunning; i++) {
+				LensRun &neck = LensRuns[i];
+				if (neck.live)
+					continue;
+				neck = {};
+				neck.live = true;
+				neck.falling = true;
+				neck.x = run.x + Random(-0.15F, 0.15F) * run.r;
+				neck.y = run.bottom + left * 0.4F;
+				neck.r = neck.shown = run.r * 0.22F;
+				neck.speed = 0;
+				neck.seed = NextRandom();
+				break;
+			}
 		}
 	} else if (run.panel && run.y > run.ledge + run.shown * 2 && !LensOnPanel(run.x, run.y) && !LensOnPanel(run.x, run.y - LensPanelCell)) {
 		// Off the panel (closed under it, or past a thin edge), back onto the glass.
@@ -12070,257 +12188,117 @@ void DrawShafts(Batch &batch)
 	}
 }
 
-/** @brief A lit opening in a wall, for the light it lays on the ground and mirrors in water: how wide, from what height to what. */
-struct Opening {
-	bool doorway;
-	/** @brief Half its width along the wall, and its bottom and top over the ground, in tiles. */
+/**
+ * @brief A lit window in town, measured by hand against its own painted picture (Curtis 2026-11-29: the first try gave
+ * every window the same four panes, which no real window throws). Where the foot of its wall is under the window's
+ * middle, the way it faces, half its width along the wall, and the heights of its sill and its top, in tiles.
+ */
+struct TownWindow {
+	float x;
+	float y;
+	float outX;
+	float outY;
 	float halfWide;
-	float bottom;
+	float sill;
 	float top;
 };
 
-/** @brief The opening a lamp shines out of (a lamp hanging free on a wall is not one). */
-std::optional<Opening> OpeningOf(const hd::light::Lamp &lamp)
+constexpr std::array<TownWindow, 7> TownWindows { {
+	// The tavern's two windows on its side towards the smithy.
+	{ 55.5F, 59.6F, 1, 0, 0.3F, 1.1F, 1.7F },
+	{ 55.5F, 58.5F, 1, 0, 0.3F, 1.1F, 1.7F },
+	// Pepin's two wide windows on his west side, the near one lower.
+	{ 50.4F, 80.5F, 0, 1, 0.4F, 0.85F, 1.55F },
+	{ 52.6F, 80.5F, 0, 1, 0.4F, 1.05F, 1.85F },
+	// Pepin's window by his door.
+	{ 54.5F, 76.3F, 1, 0, 0.3F, 1.1F, 1.75F },
+	// Adria's hut: no windows, but two tall narrow gaps between its boards behind her shelves.
+	{ 78.5F, 19.3F, 1, 0, 0.08F, 0.4F, 1.5F },
+	{ 78.5F, 17.4F, 1, 0, 0.08F, 0.5F, 1.6F },
+} };
+
+/**
+ * @brief How much light a lit window lays on the ground at a point in front of it: the window as a soft glowing
+ * rectangle in its wall (a room lit by candles and a hearth glows evenly through its glass or shutters rather than
+ * throwing a sharp picture of them), and the light it gives the ground the sum over the window of cos on leaving it
+ * times cos on landing over the distance squared. Nothing right at the wall's foot (the window is above it, its light
+ * leaving almost along the wall), most a little way out, fading slowly further out and to the sides.
+ * @param out How far out from the wall, @param along how far along it from the window's middle, in tiles.
+ */
+float WindowLightAt(const TownWindow &window, float out, float along)
 {
-	const bool aimed = std::hypot(lamp.outX, lamp.outY) > 0.1F;
-	if (lamp.window)
-		return Opening { false, 0.2F, std::max(lamp.height - 0.3F, 0.15F), lamp.height + 0.3F };
-	if (lamp.door || (aimed && lamp.size >= 0.5F))
-		return Opening { true, 0.22F + 0.25F * lamp.size, 0, std::max(lamp.height + 0.25F, 1.2F) };
-	return std::nullopt;
+	if (out <= 0)
+		return 0;
+	constexpr int Steps = 5;
+	float sum = 0;
+	for (int a = 0; a < Steps; a++) {
+		const float s = window.halfWide * (-1 + 2 * (static_cast<float>(a) + 0.5F) / Steps);
+		for (int b = 0; b < Steps; b++) {
+			const float h = window.sill + (window.top - window.sill) * (static_cast<float>(b) + 0.5F) / Steps;
+			const float r2 = out * out + (along - s) * (along - s) + h * h;
+			sum += out * h / (r2 * r2);
+		}
+	}
+	return sum / (Steps * Steps) * (2 * window.halfWide) * (window.top - window.sill);
 }
 
 /**
- * @brief Each lit window and doorway in town lays its own shape of light on the ground in front of it (Curtis
- * 2026-11-29, his pick 7, after a house whose art has it painted in): the candle or fire inside, a little behind the
- * wall and above the opening, throws the opening's shape out across the ground, wider and fainter the further it
- * reaches, a window's frame and bars as darker lines across it. Wet or dry; on wet ground it shines a little more. On the
- * floor (DrawFloorShafts), so whoever stands there hides it. Not under the forge's roof, which is open on its side, and
- * not at the cathedral's doorway, whose red already pours far down the path.
+ * @brief The light each lit window in town lays on the ground in front of it (Curtis 2026-11-29, his pick 7, then his
+ * notes on it): a soft glow worked out from that window's own size, height and facing (WindowLightAt), the colour of
+ * the candlelight inside and flickering with it. On the floor (DrawFloorShafts), so whoever stands there hides it.
  */
 void DrawLightPatches(Batch &batch)
 {
 	if (leveltype != DTYPE_TOWN)
 		return;
 	const float strength = std::min(AirStrength(atmosphere::Knob::WindowLight), 3.F);
-	const float peak = strength * atmosphere::Value("window_patch", 0.3F) * (1 + 0.5F * std::min(Wetness(), 1.F));
+	const float peak = strength * atmosphere::Value("window_patch", 0.3F);
 	if (peak <= 0.004F)
 		return;
-	// The light inside: this far behind the wall, and this far over the opening's top, in tiles.
-	constexpr float Behind = 0.5F;
-	constexpr float Over = 0.9F;
-	// It reaches no further out than this, in tiles.
-	constexpr float Farthest = 2.4F;
+	// A window as big and as high as the tavern's gives its brightest light this much (WindowLightAt), and a few
+	// candles behind it light the ground there only faintly: with window_patch at 0.3, about an eighth of the way to white.
+	constexpr float Brightest = 0.06F;
+	constexpr float Faint = 0.4F;
+	static constexpr std::array<float, 11> Out { 0.F, 0.1F, 0.25F, 0.45F, 0.7F, 1.F, 1.4F, 1.9F, 2.5F, 3.1F, 3.6F };
+	constexpr int Along = 13;
 	std::array<hd::light::Lamp, 32> lamps;
 	const int count = hd::light::Lamps(lamps.data(), static_cast<int>(lamps.size()));
-	for (int i = 0; i < count; i++) {
-		const hd::light::Lamp &lamp = lamps[static_cast<size_t>(i)];
-		const float facing = std::hypot(lamp.outX, lamp.outY);
-		// The cathedral's doorway already pours its own red light far down the path (its floor shaft).
-		if (lamp.sheltered || lamp.door || facing < 0.1F)
-			continue;
-		const std::optional<Opening> opening = OpeningOf(lamp);
-		if (!opening)
-			continue;
-		const float ox = lamp.outX / facing;
-		const float oy = lamp.outY / facing;
-		const Vec foot = FloorToWorld(lamp.x, lamp.y);
-		if (OutOfView(foot + FloorToWorld(ox, oy) * 1.2F, 150))
-			continue;
-		// Where a height on the opening throws its light to on the ground, in tiles out from the wall.
-		const float light = opening->top + Over;
-		const auto outTo = [&](float h) { return std::min(Behind * h / std::max(light - h, 0.05F), Farthest); };
-		const float near = outTo(opening->bottom);
-		const float far = std::max(outTo(opening->top), near + 0.3F);
-		// Across the patch (out of the opening's middle and edges), and down it from the wall out: a window's bar across
-		// its middle and its frame down its middle are darker; each patch has soft edges all round.
-		static constexpr std::array<float, 8> Across { -1.18F, -1.F, -0.1F, -0.03F, 0.03F, 0.1F, 1.F, 1.18F };
-		const float barOut = opening->doorway ? -1.F : (outTo((opening->bottom + opening->top) / 2) - near) / (far - near);
-		std::array<float, 14> down { -0.1F, 0.F, 0.15F, 0.3F, 0.45F, 0.6F, 0.75F, 0.9F, 1.F, 1.12F, 0, 0, 0, 0 };
-		int rows = 10;
-		if (barOut > 0.08F && barOut < 0.92F) {
-			for (const float v : { barOut - 0.06F, barOut - 0.02F, barOut + 0.02F, barOut + 0.06F })
-				down[static_cast<size_t>(rows++)] = v;
-			std::sort(down.begin(), down.begin() + rows);
+	for (const TownWindow &window : TownWindows) {
+		// Lit by the candle behind it, when there is one.
+		const hd::light::Lamp *lamp = nullptr;
+		for (int i = 0; i < count; i++) {
+			const hd::light::Lamp &candidate = lamps[static_cast<size_t>(i)];
+			if (std::hypot(candidate.x - window.x, candidate.y - window.y) < 0.7F && !candidate.sheltered)
+				lamp = &candidate;
 		}
-		// Firelight on the ground: warm, the colour of the glass or the fire's glow rather than of its flame.
-		const Rgb colour = Mix(LampColour(lamp), { 255, 168, 78 }, 0.55F);
-		const float alpha = peak * std::min(lamp.strength, 1.6F) * (opening->doorway ? 1.15F : 1.F);
+		if (lamp == nullptr)
+			continue;
+		const Vec foot = FloorToWorld(window.x, window.y);
+		if (OutOfView(foot + FloorToWorld(window.outX, window.outY) * 1.5F, 170))
+			continue;
+		const Rgb colour = Mix(LampColour(*lamp), { 255, 168, 78 }, 0.55F);
+		const float alpha = peak * Faint * std::min(lamp->strength, 1.6F) / Brightest;
+		const float wide = window.halfWide + 1.9F;
 		const int first = static_cast<int>(batch.vertices.size());
-		for (int r = 0; r < rows; r++) {
-			const float v = down[static_cast<size_t>(r)];
-			const float out = near + (far - near) * std::clamp(v, 0.F, 1.F) + (v < 0 ? v * 0.6F : 0.F) + (v > 1 ? (v - 1) * 0.8F : 0.F);
-			// Wider the further out, as the light spreads from its point behind the opening.
-			const float spread = (Behind + std::max(out, 0.F)) / Behind;
-			// Bright near the wall, fading with the distance it has come, and soft at its near and far ends.
-			const float ends = std::clamp((v + 0.1F) / 0.1F, 0.F, 1.F) * std::clamp((1.12F - v) / 0.12F, 0.F, 1.F);
-			const float fade = std::pow(Behind / (Behind + std::max(out, 0.F)), 0.9F) * ends;
-			const bool onBar = std::abs(v - barOut) < 0.03F;
-			for (const float u : Across) {
-				const float side = std::clamp((1.18F - std::abs(u)) / 0.18F, 0.F, 1.F);
-				const bool onFrame = !opening->doorway && std::abs(u) < 0.05F;
-				const float bars = (onBar || onFrame) ? 0.3F : 1.F;
-				const float across = u * opening->halfWide * spread;
-				const Vec at = foot + FloorToWorld(ox * out - oy * across, oy * out + ox * across);
-				batch.add(ToScreen(at), colour, alpha * fade * side * bars);
+		for (size_t r = 0; r < Out.size(); r++) {
+			const float out = Out[r];
+			// (Faded out by the far edge, so the mesh never shows where it stops.)
+			const float far = 1 - SmoothStep(Out[Out.size() - 3], Out.back(), out);
+			for (int c = 0; c < Along; c++) {
+				const float t = -1 + 2 * static_cast<float>(c) / (Along - 1);
+				const float along = t * wide;
+				const float sides = 1 - SmoothStep(0.7F, 1.F, std::abs(t));
+				const float light = WindowLightAt(window, out, along) * far * sides;
+				const Vec at = foot + FloorToWorld(window.outX * out - window.outY * along, window.outY * out + window.outX * along);
+				batch.add(ToScreen(at), colour, std::min(alpha * light, 0.9F));
 			}
 		}
-		const int columns = static_cast<int>(Across.size());
-		for (int r = 0; r + 1 < rows; r++) {
-			for (int c = 0; c + 1 < columns; c++) {
-				const int corner = first + r * columns + c;
-				batch.tri(corner, corner + columns, corner + 1);
-				batch.tri(corner + 1, corner + columns, corner + columns + 1);
+		for (int r = 0; r + 1 < static_cast<int>(Out.size()); r++) {
+			for (int c = 0; c + 1 < Along; c++) {
+				const int corner = first + r * Along + c;
+				batch.tri(corner, corner + Along, corner + 1);
+				batch.tri(corner + 1, corner + Along, corner + Along + 1);
 			}
-		}
-	}
-}
-
-/**
- * @brief One upright patch of a light's mirror image in wet ground (DrawWetShine): the opening's shape upside down
- * under it, then a fading smear on towards the eye, as rough wet ground stretches a reflection out. Rows of it are
- * broken up where the ground is rougher or drier, and while rain falls they shiver from side to side and flicker.
- * @param top The middle of its top edge, in the world. @param across Half its width along the wall, in the world.
- * @param tall How tall the mirrored opening is, and smear how much further its streak runs on, in world pixels.
- * @param mullion How dark the bar across its middle is (a window's frame), 0 for none.
- */
-void MirrorPatch(Batch &batch, Vec top, Vec across, float tall, float smear, Rgb colour, float alpha, uint32_t seed, float shimmer, float mullion)
-{
-	if (alpha < 0.01F || tall <= 0.5F)
-		return;
-	constexpr int Smears = 7;
-	// Down the patch: a soft top, the opening (a bar across the middle of a window), then the streak.
-	std::array<float, 8 + Smears> rows {};
-	std::array<float, 8 + Smears> shares {};
-	const std::array<float, 8> opening { -0.14F, 0.F, 0.25F, 0.43F, 0.5F, 0.57F, 0.75F, 1.F };
-	int count = 0;
-	for (const float v : opening) {
-		rows[count] = v * tall;
-		shares[count] = v < 0 ? 0.F : (std::abs(v - 0.5F) < 0.01F ? 1 - mullion : 1.F);
-		count++;
-	}
-	for (int k = 1; k <= Smears; k++) {
-		const float f = static_cast<float>(k) / Smears;
-		rows[count] = tall + f * smear;
-		shares[count] = 0.8F * std::pow(1 - f, 1.6F);
-		count++;
-	}
-	// Across: soft sides, a little wider down the streak.
-	constexpr std::array<float, 7> Columns { -1.35F, -0.9F, -0.45F, 0.F, 0.45F, 0.9F, 1.35F };
-	constexpr std::array<float, 7> Edges { 0.F, 0.75F, 1.F, 1.F, 1.F, 0.75F, 0.F };
-	const float length = std::max(tall + smear, 1.F);
-	const Vec side = Length(across) > 0.01F ? across * (1 / Length(across)) : Vec { 1, 0 };
-	const float halfWide = Length(across);
-	const int first = static_cast<int>(batch.vertices.size());
-	for (int r = 0; r < count; r++) {
-		const float down = rows[static_cast<size_t>(r)];
-		const float spread = 1 + 0.4F * std::max(down - tall, 0.F) / length;
-		// Rain on the water: each row shivers sideways and flickers.
-		const float flicker = SmoothNoise(seed ^ 0x9E3779B9U, AmbientTime * 0.004F + static_cast<float>(r) * 1.7F);
-		const float sway = (SmoothNoise(seed ^ 0x85EBCA6BU, AmbientTime * 0.006F + static_cast<float>(r) * 2.3F) - 0.5F) * shimmer * halfWide * 0.9F;
-		const float rowAlpha = alpha * shares[static_cast<size_t>(r)] * (1 - shimmer * 0.45F * flicker);
-		for (size_t c = 0; c < Columns.size(); c++) {
-			// The ground is no mirror: only where water stands in a hollow does the image show, in a few broken pieces; the
-			// rest of the ground is only damp (Curtis 2026-11-29, his pick 9).
-			const float water = 0.7F * SmoothNoise(seed, static_cast<float>(r) * 1.1F + static_cast<float>(c) * 0.12F) + 0.3F * SmoothNoise(seed + static_cast<uint32_t>(c) * 7919U, static_cast<float>(r) * 0.6F);
-			const float puddle = std::clamp((water - 0.47F) / 0.22F, 0.F, 1.F);
-			const Vec at = top + across * (Columns[c] * spread) + side * sway + Vec { 0, down };
-			batch.add(ToScreen(at), colour, rowAlpha * Edges[c] * puddle * puddle * (3 - 2 * puddle));
-		}
-	}
-	const int across5 = static_cast<int>(Columns.size());
-	for (int r = 0; r + 1 < count; r++) {
-		for (int c = 0; c + 1 < across5; c++) {
-			const int corner = first + r * across5 + c;
-			batch.tri(corner, corner + across5, corner + 1);
-			batch.tri(corner + 1, corner + across5, corner + across5 + 1);
-		}
-	}
-}
-
-/**
- * @brief Wet ground mirrors the lights by it (ideas 23 and 14, redone after Curtis's 2026-11-28 look: "it should look
- * appropriate to each portal/window that is casting it - real"). Seen from above, a light's image in water lies
- * straight down from it, as far under the ground as the light is over it: so a lit window shows as its own shape
- * upside down at the foot of its wall, panes and frame and all, a doorway as a tall patch of firelight, a lamp as a
- * small bright mark; rough wet ground then smears each image on towards the eye. Its brightest glints shiver while
- * rain falls on it. Nothing shines where a roof keeps the ground dry (Griswold's forge). All of it lies on the floor
- * (DrawFloorShafts), so whoever stands there hides it.
- */
-void DrawWetShine(Batch &batch)
-{
-	const float wet = Wetness() * atmosphere::Value("wet_shine", 1.F);
-	if (wet <= 0.01F)
-		return;
-	std::array<hd::light::Lamp, 32> lamps;
-	const int count = hd::light::Lamps(lamps.data(), static_cast<int>(lamps.size()));
-	const float raining = weather::Current().strength;
-	const float shimmer = std::clamp(raining * 1.5F, 0.F, 1.F);
-	const float mirror = atmosphere::Value("wet_mirror", 0.35F);
-	constexpr int Glints = 10;
-	for (int i = 0; i < count; i++) {
-		const hd::light::Lamp &lamp = lamps[static_cast<size_t>(i)];
-		if (lamp.sheltered)
-			continue;
-		const Vec foot = FloorToWorld(lamp.x, lamp.y);
-		if (OutOfView(foot + Vec { 0, 50 }, 140))
-			continue;
-		const float facing = std::hypot(lamp.outX, lamp.outY);
-		const bool aimed = facing > 0.1F;
-		// Along the wall it is in (a lamp hanging free: across the screen).
-		const Vec along = aimed ? FloorToWorld(-lamp.outY / facing, lamp.outX / facing) : Vec { 32, 0 };
-		const Vec alongUnit = along * (1 / std::max(Length(along), 0.01F));
-		// The opening the light comes out of: how wide (in tiles along the wall) and from what height to what height.
-		const bool doorway = lamp.door || (aimed && !lamp.window && lamp.size >= 0.5F);
-		float halfWide;
-		float bottom;
-		float top;
-		if (lamp.window) {
-			halfWide = 0.2F;
-			bottom = std::max(lamp.height - 0.3F, 0.15F);
-			top = lamp.height + 0.3F;
-		} else if (doorway) {
-			halfWide = 0.22F + 0.25F * lamp.size;
-			bottom = 0;
-			top = std::max(lamp.height + 0.25F, 1.2F);
-		} else {
-			halfWide = 0.05F + 0.08F * lamp.size;
-			bottom = std::max(lamp.height - 0.12F, 0.F);
-			top = lamp.height + 0.12F;
-		}
-		const float tall = (top - bottom) * TileTall;
-		// Rough wet ground drags the image out into a long glossy streak towards the eye, a big opening's less so (his pick 8).
-		const float smear = doorway ? tall * 1.2F : std::max(tall * 1.9F, 60.F);
-		// In water the light shows as the flame or glass itself, deeper and warmer than the glow it casts.
-		const Rgb glow = LampColour(lamp);
-		const Rgb colour { glow.r, static_cast<uint8_t>(glow.g * 0.8F), static_cast<uint8_t>(glow.b * 0.55F) };
-		const float power = wet * mirror * std::min(lamp.strength, 1.6F);
-		const Vec patchTop = foot + Vec { 0, bottom * TileTall };
-		const uint32_t seed = ((static_cast<uint32_t>(lamp.x * 16) * 73856093U) ^ (static_cast<uint32_t>(lamp.y * 16) * 19349663U)) | 1;
-		const Vec half = along * halfWide;
-		if (lamp.window) {
-			// Two panes side by side with the frame between them, each with a bar across: four panes of glass.
-			const Vec pane = half * 0.42F;
-			MirrorPatch(batch, patchTop - half * 0.5F, pane, tall, smear, colour, power, seed, shimmer, 0.65F);
-			MirrorPatch(batch, patchTop + half * 0.5F, pane, tall, smear, colour, power, seed * 3U + 1, shimmer, 0.65F);
-		} else {
-			MirrorPatch(batch, patchTop, half * 0.8F, tall, smear, colour, power * (doorway ? 0.8F : 1.4F), seed, shimmer, 0);
-		}
-		// Where rain lands on the image, the light's own colour catches in bright little glints.
-		if (shimmer <= 0.02F)
-			continue;
-		const Rgb spark = Mix(colour, { 255, 250, 235 }, 0.4F);
-		uint32_t glintSeed = seed;
-		for (int k = 0; k < Glints; k++) {
-			const float down = SeededRandom(glintSeed) * (tall + smear * 0.6F);
-			const float side = (SeededRandom(glintSeed) * 2 - 1) * Length(half);
-			const float life = SmoothNoise(glintSeed, AmbientTime * 0.012F);
-			const float alpha = power * shimmer * std::max(life - 0.55F, 0.F) * 2.2F;
-			if (alpha < 0.01F)
-				continue;
-			const Vec centre = patchTop + alongUnit * side + Vec { 0, down };
-			const Vec lie { 2.5F + 2 * life, 0 };
-			SoftLine(batch, centre - lie, centre + lie, 2.2F, spark, spark, alpha, alpha);
 		}
 	}
 }
@@ -14794,11 +14772,8 @@ void DrawFloorShafts(SDL_Renderer *renderer, float toLogical)
 	static Batch shafts;
 	shafts.clear();
 	DrawShafts(shafts);
-	// The lamps' shine on wet ground lies on the floor the same way. Drawn with the effects, it had to be cut away where
-	// people and walls stand, a pass over the floor's pixels each frame for as long as the ground stayed wet: some 2 ms a
-	// frame on Curtis's computer (2026-11-15 play log: 67 fps dry, 58 in and after rain).
+	// No shine off wet ground any more: Curtis 2026-11-29 (pic10), "it does not look good. Lets remove it entirely."
 	DrawLightPatches(shafts);
-	DrawWetShine(shafts);
 	DrawHellCrack(shafts);
 	if (shafts.indices.empty())
 		return;

@@ -175,6 +175,10 @@ constexpr float SkySize = 4.F;
 constexpr float SkyFill = 0.45F;
 /** @brief A light shining out of an opening still lights things to its sides this much (0 to 1, see ConeOf). */
 constexpr float ConeSpill = 0.25F;
+/** @brief A lit doorway (ConeOf): half its width, how soft the shadow of its sides is, and how far back inside its fire is, in tiles. */
+constexpr float DoorHalfWide = 0.4F;
+constexpr float DoorSoft = 0.12F;
+constexpr float DoorBack = 1.2F;
 
 /** @brief A fire lighting Tristram's evening: where it is (in tiles), and the open side it shines out of. */
 struct TownFire {
@@ -195,8 +199,9 @@ constexpr Colour CathedralDoorColour { 1.00F, 0.18F, 0.16F };
 
 /** @brief The fires and lamps in town, where the town's art paints their glow. */
 constexpr std::array<TownFire, 14> TownFires { {
-	// Griswold's forge: its coals glow at waist height at the back of the smithy, out over the square (+y).
-	{ 63.F, 60.F, FireColour, 8, 0.9F, 0.6F, 0.2F, FlamePower, 0.F, 1.F },
+	// Griswold's forge: its coals glow at waist height at the back of the smithy, out over the square (+y), far enough
+	// to bloom out over the ground in front of it (Curtis 2026-11-29, pic2; it was 8).
+	{ 63.F, 60.F, FireColour, 11, 0.9F, 0.6F, 0.2F, FlamePower * 1.2F, 0.F, 1.F },
 	// The tavern's open door: the fire inside shines out past Ogden, who stands in the doorway (+y), so his shadow falls
 	// out of the doorway in front of him.
 	{ 54.85F, 61.55F, TorchColour, 7, 1.5F, 0.5F, 0.25F, 1.6F, 0.F, 1.F },
@@ -238,7 +243,8 @@ Rgb SkyRgb;
 float SkyScale = 1;
 
 /** @brief Per tile: 0 where light and walkers pass, 1 where light stops (walls), 2 for ground light passes over that
- * nothing stands on (OpenGround: the Cathedral's dirt outside the rooms). */
+ * nothing stands on (OpenGround: the Cathedral's dirt outside the rooms), 3 for a post in town that light passes on
+ * both sides of (UpdateBlocks). */
 std::array<uint8_t, MAXDUNX * MAXDUNY> BlockMap {};
 uint32_t BlockVersion = 0;
 bool (*OpenGround)(int x, int y) = nullptr;
@@ -616,6 +622,19 @@ float ConeOf(const Source &source, float x, float y)
 	if (length < 0.35F)
 		return 1.F;
 	const float facing = (dx * source.coneX + dy * source.coneY) / length;
+	if (source.flickerKind == TorchFlicker && source.size >= 0.5F) {
+		// The tavern's open door: its fire is inside, so its light comes out through the doorway and nowhere else, a
+		// patch the doorway's shape and width that widens as it goes, centred on the door, with the walls either side
+		// in shadow but for a little light bounced out (Curtis 2026-11-29, pic4: it lay as a wide blob off to one side).
+		const float out = dx * source.coneX + dy * source.coneY;
+		if (out <= 0.05F)
+			return ConeSpill * 0.4F;
+		const float side = -dx * source.coneY + dy * source.coneX;
+		// Where its way to the fire, a little way back inside, crosses the doorway.
+		const float atDoor = std::abs(side) * DoorBack / (DoorBack + out);
+		const float through = std::clamp((DoorHalfWide + DoorSoft - atDoor) / (2 * DoorSoft), 0.F, 1.F);
+		return std::max(through * through * (3 - 2 * through), ConeSpill * 0.4F);
+	}
 	return std::clamp((facing + ConeSpill) / (1 + ConeSpill), 0.F, 1.F);
 }
 
@@ -798,6 +817,18 @@ void UpdateBlocks()
 			if (TileHasAny({ x, y }, TileProperties::BlockLight))
 				block = OpenGround != nullptr && OpenGround(x, y) ? 2 : 1;
 			blocks[static_cast<size_t>(x) * MAXDUNY + y] = block;
+		}
+	}
+	// In town a wall tile standing alone is a post (the one holding up the front of Griswold's roof): a thin thing that
+	// light passes on both sides of, not a wall a whole tile wide. As one, it threw the forge's light into a shadow over
+	// all the ground in front of the smithy (Curtis 2026-11-29, pic2: "the light doesn't seem to bloom out from his forge").
+	if (leveltype == DTYPE_TOWN) {
+		const auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= MAXDUNX || y >= MAXDUNY ? uint8_t { 1 } : blocks[static_cast<size_t>(x) * MAXDUNY + y]; };
+		for (int x = 0; x < MAXDUNX; x++) {
+			for (int y = 0; y < MAXDUNY; y++) {
+				if (at(x, y) == 1 && at(x - 1, y) == 0 && at(x + 1, y) == 0 && at(x, y - 1) == 0 && at(x, y + 1) == 0)
+					blocks[static_cast<size_t>(x) * MAXDUNY + y] = 3;
+			}
 		}
 	}
 	if (blocks != BlockMap) {
@@ -2391,8 +2422,10 @@ int Lamps(Lamp *out, int maxCount)
 		if (lamp.door) {
 			lamp.shaft = 1;
 			lamp.shaftLength = 1.3F * lamp.reach;
-		} else if ((source.coneX != 0 || source.coneY != 0) && source.size >= 0.5F) {
-			lamp.shaft = source.flickerKind == FireFlicker ? 0.3F : 1.F;
+		} else if ((source.coneX != 0 || source.coneY != 0) && source.flickerKind == FireFlicker) {
+			// (Not the tavern's door: a wedge of lit air down from over it read as a cone of light from the lamp over
+			// Ogden, Curtis 2026-11-29, pic4.)
+			lamp.shaft = 0.3F;
 			lamp.shaftLength = 0.35F * lamp.reach;
 		}
 	}
