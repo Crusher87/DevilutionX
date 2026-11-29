@@ -1,6 +1,7 @@
 #include "poe2/hd_seams.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -103,72 +104,150 @@ int CutTileArt(uint8_t *pixels, int width, int height, int pitch, const uint8_t 
 	return filled;
 }
 
-int HealDarkRims(uint8_t *pixels, int width, int height, int pitch, int scale)
+namespace {
+
+/**
+ * @brief One way of looking at a picture's slanted edges: along each line (a row or a column), from its outer end
+ * inwards to the first solid pixel, the rim's `depth` pixels against the art just inside them.
+ */
+struct RimLines {
+	/** @brief How many lines, and how long each is. */
+	int lines;
+	int length;
+	/** @brief A straight slanted edge moves `shift` pixels along a line every `apart` lines. */
+	int apart;
+	int shift;
+	/** @brief How many lines each way a rim is measured over, so one dark speck doesn't count, every `period` lines:
+	 * the game's edge goes in steps, and lines at the same place in a step look alike. */
+	int window;
+	int period;
+	int depth;
+	int inner;
+};
+
+template <typename PixelAt>
+int HealRimLines(const RimLines &look, PixelAt pixel)
 {
-	if (pixels == nullptr || width <= 0 || height <= 0 || scale <= 0)
-		return 0;
-	const int depth = scale;
-	const int inner = 2 * scale;
-	const auto pixel = [&](int x, int y) { return pixels + static_cast<ptrdiff_t>(y) * pitch + static_cast<ptrdiff_t>(x) * 4; };
-	const auto brightness = [&](int x, int y) {
-		const uint8_t *p = pixel(x, y);
+	// A rim is never made more than this many times brighter.
+	constexpr float MostGain = 3.F;
+	const auto brightness = [&](int along, int line) {
+		const uint8_t *p = pixel(along, line);
 		return static_cast<float>(p[0] + p[1] + p[2]) / 3.F;
 	};
+	const int lines = look.lines;
+	const int length = look.length;
+	const int depth = look.depth;
 	int changed = 0;
-	// Left edges, then right edges: the rim's first pixel each row, and which way is inwards.
+	// From one end of each line, then the other: the rim's first pixel each line, and which way is inwards.
 	for (const int inward : { 1, -1 }) {
-		std::vector<int> rimAt(static_cast<size_t>(height), -1);
-		std::vector<float> rim(static_cast<size_t>(height), 0.F);
-		std::vector<float> inside(static_cast<size_t>(height), 0.F);
-		std::vector<int> reachOf(static_cast<size_t>(height), 0);
-		for (int y = 0; y < height; y++) {
-			int x = inward > 0 ? 0 : width - 1;
-			while (x >= 0 && x < width && pixel(x, y)[3] != 255)
-				x += inward;
-			// No art in the row, or it starts at the picture's border: no slanted edge here.
-			if (x < 0 || x >= width || x == 0 || x == width - 1)
+		std::vector<int> rimAt(static_cast<size_t>(lines), -1);
+		// Each line's brightness at each depth into the rim, and just inside it.
+		std::vector<float> rim(static_cast<size_t>(lines) * depth, 0.F);
+		std::vector<float> inside(static_cast<size_t>(lines), 0.F);
+		for (int line = 0; line < lines; line++) {
+			int a = inward > 0 ? 0 : length - 1;
+			while (a >= 0 && a < length && pixel(a, line)[3] != 255)
+				a += inward;
+			// No art in the line, or it starts at the picture's border: no slanted edge here.
+			if (a <= 0 || a >= length - 1)
 				continue;
-			// How much solid art the row has from its rim in, as far as is looked at.
+			// How much solid art the line has from its rim in, as far as is looked at.
 			int solid = 0;
-			while (solid < 2 * depth + 1 + inner && x + inward * solid >= 0 && x + inward * solid < width && pixel(x + inward * solid, y)[3] == 255)
+			while (solid < depth + look.inner && a + inward * solid >= 0 && a + inward * solid < length && pixel(a + inward * solid, line)[3] == 255)
 				solid++;
-			if (solid < 2 * depth + 2)
+			if (solid < depth + 2)
 				continue;
-			rimAt[y] = x;
-			reachOf[y] = solid;
+			rimAt[line] = a;
 			for (int d = 0; d < depth; d++)
-				rim[y] += brightness(x + inward * d, y) / static_cast<float>(depth);
-			// Inside starts a pixel past the rim: some rims run a pixel deeper than a game pixel.
-			for (int d = depth + 1; d < std::min(depth + 1 + inner, solid); d++)
-				inside[y] += brightness(x + inward * d, y) / static_cast<float>(std::min(depth + 1 + inner, solid) - depth - 1);
+				rim[static_cast<size_t>(line) * depth + d] = brightness(a + inward * d, line);
+			for (int d = depth; d < solid; d++)
+				inside[line] += brightness(a + inward * d, line) / static_cast<float>(solid - depth);
 		}
-		for (int y = 0; y < height; y++) {
-			if (rimAt[y] < 0)
-				continue;
-			float rimSum = 0;
-			float insideSum = 0;
-			for (int dy = -4; dy <= 4; dy++) {
-				const int ny = y + dy;
-				if (ny < 0 || ny >= height || rimAt[ny] < 0)
+		// Only a straight slanted edge, the game's own floor edge, counts: where a tuft of grass or the like stands
+		// over the floor, its outline is left as it is.
+		{
+			std::vector<int> straight(static_cast<size_t>(lines), -1);
+			const int apart = look.apart;
+			for (int line = 0; line < lines; line++) {
+				if (rimAt[line] < 0)
 					continue;
-				rimSum += rim[ny];
-				insideSum += inside[ny];
+				int runs = 0;
+				for (const int step : { -apart, apart }) {
+					const int next = line + step;
+					if (next >= 0 && next < lines && rimAt[next] >= 0 && std::abs(rimAt[next] - rimAt[line]) == look.shift)
+						runs++;
+				}
+				const bool through = line >= apart && line + apart < lines && rimAt[line - apart] >= 0 && rimAt[line + apart] >= 0
+				    && rimAt[line + apart] - rimAt[line] == rimAt[line] - rimAt[line - apart];
+				if (runs == 2 ? through : runs == 1)
+					straight[line] = rimAt[line];
 			}
-			if (insideSum < 1.F || rimSum >= DarkRimShare * insideSum)
+			rimAt = std::move(straight);
+		}
+		// Each depth of the rim on its own is brought to the art inside it, when it is darker or brighter along the edge
+		// (the middle of the nearby lines' own rim against inside), not for one dark speck. The dirt's own grain stays,
+		// only its brightness changes.
+		std::vector<float> gain(static_cast<size_t>(lines) * depth, 1.F);
+		std::vector<float> ratios;
+		for (int line = 0; line < lines; line++) {
+			if (rimAt[line] < 0)
 				continue;
-			// The rim takes the colours two game pixels in, and the pixel past it too where it is still as dark.
-			for (int d = 0; d <= depth; d++) {
-				uint8_t *to = pixel(rimAt[y] + inward * d, y);
-				const uint8_t *from = pixel(rimAt[y] + inward * std::min(d + 2 * depth, reachOf[y] - 1), y);
-				if (d == depth && brightness(rimAt[y] + inward * d, y) >= DarkRimShare * (from[0] + from[1] + from[2]) / 3.F)
+			for (int d = 0; d < depth; d++) {
+				ratios.clear();
+				float rimSum = 0;
+				float insideSum = 0;
+				for (int step = -look.window; step <= look.window; step += look.period) {
+					const int next = line + step;
+					if (next < 0 || next >= lines || rimAt[next] < 0 || inside[next] < 1.F)
+						continue;
+					const float r = rim[static_cast<size_t>(next) * depth + d];
+					ratios.push_back(r / inside[next]);
+					rimSum += r;
+					insideSum += inside[next];
+				}
+				if (ratios.empty())
 					continue;
-				to[0] = from[0];
-				to[1] = from[1];
-				to[2] = from[2];
+				std::nth_element(ratios.begin(), ratios.begin() + ratios.size() / 2, ratios.end());
+				const float middle = ratios[ratios.size() / 2];
+				if (insideSum < 1.F || rimSum < 1.F)
+					continue;
+				// A rim brighter than the art inside it shows as a line too, a light one: it is brought down the same way.
+				if (middle < DarkRimShare || middle > BrightRimShare)
+					gain[static_cast<size_t>(line) * depth + d] = std::clamp(insideSum / rimSum, 1.F / MostGain, MostGain);
+			}
+		}
+		for (int line = 0; line < lines; line++) {
+			if (rimAt[line] < 0)
+				continue;
+			for (int d = 0; d < depth; d++) {
+				const float g = gain[static_cast<size_t>(line) * depth + d];
+				if (g == 1.F)
+					continue;
+				uint8_t *to = pixel(rimAt[line] + inward * d, line);
+				for (int c = 0; c < 3; c++)
+					to[c] = static_cast<uint8_t>(std::min(std::lround(to[c] * g), 255L));
 				changed++;
 			}
 		}
 	}
+	return changed;
+}
+
+} // namespace
+
+int HealDarkRims(uint8_t *pixels, int width, int height, int pitch, int scale)
+{
+	if (pixels == nullptr || width <= 0 || height <= 0 || scale <= 0)
+		return 0;
+	const auto at = [&](int x, int y) { return pixels + static_cast<ptrdiff_t>(y) * pitch + static_cast<ptrdiff_t>(x) * 4; };
+	// Across each row: the rim's first game pixel, and the HD pixel past it (some rims run that much deeper). The game's
+	// floor edge moves two game pixels across for each one down.
+	int changed = HealRimLines(RimLines { height, width, 2, 2 * scale, 4, scale, scale + 1, 2 * scale },
+	    [&](int along, int line) { return at(along, line); });
+	// Then down each column: a rim can also be dark where the edge faces up or down, along the top of each step of the
+	// edge, which the rows don't see (each row's first pixels below a step are inside the art).
+	changed += HealRimLines(RimLines { width, height, 4 * scale, 2 * scale, 4 * scale, 2 * scale, scale, 2 * scale },
+	    [&](int along, int line) { return at(line, along); });
 	return changed;
 }
 

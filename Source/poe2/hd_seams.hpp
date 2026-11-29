@@ -38,14 +38,19 @@ int SeamReachOf(float setting);
 int CutTileArt(uint8_t *pixels, int width, int height, int pitch, const uint8_t *cover, int coverWidth, int scale, int reach);
 
 /** @brief A floor picture's rim darker than this share of the art just inside it reads as a black line between two tiles. */
-constexpr float DarkRimShare = 0.72F;
+constexpr float DarkRimShare = 0.97F;
+/** @brief ...and one brighter than this share of it as a light line. */
+constexpr float BrightRimShare = 1.03F;
 
 /**
  * @brief Lightens a floor picture's dark rim: some HD ground art came out of its upscaling with the outermost game pixel
- * along a slanted edge much darker than the dirt beside it, and two tiles side by side then showed a thin dotted black
- * line where they meet. Along each slanted edge, where the rim (`scale` pixels deep) is darker than DarkRimShare of the
- * art just inside it, taken over a few rows so one dark speck doesn't count, the rim takes the colours two game pixels
- * further in (and the pixel past it too, where that is still as dark). Edges at the picture's own border (where a tile's two halves meet) and art that is dark through are left alone.
+ * or so along a slanted edge darker than the dirt beside it, and two tiles side by side then showed a thin dotted black
+ * line where they meet, plainest where a lamp lights the ground (and some came out lighter, a light line). Along each
+ * slanted edge, across each row and down each column, each of the rim's outer pixels that is darker than DarkRimShare
+ * (or brighter than BrightRimShare) of the art just inside it, taken over a few rows so one speck doesn't count, is
+ * made as bright as that art (at most three times brighter or darker), keeping its grain. Only straight stretches of
+ * slanted edge count (two pixels across for each pixel down), so the outline of grass over a floor is left alone. Edges at the picture's own
+ * border (where a tile's two halves meet) and art that is dark right through are left alone.
  * @param pixels The picture after CutTileArt, four bytes a pixel: red, green, blue, alpha (255 solid).
  * @return How many rim pixels were changed.
  */

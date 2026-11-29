@@ -2236,14 +2236,20 @@ void MakeFootParts(SDL_Renderer *renderer, HdArt &art, const std::string &key, S
 
 /**
  * @brief Whether a tile's picture has its dark rims lightened (feel "rims"): town floors only, drawn as the game's floor
- * triangles. Dungeon floors are left alone, where a dark line at a flagstone's edge is the art's own grout.
+ * triangles (or a floor triangle with a wall's foot above it). Dungeon floors are left alone, where a dark line at a flagstone's edge is the art's own grout.
  * @param whateverTheSetting True asks whether it would be, were feel("rims") on.
  */
 bool RimsHealed(const std::string &name, const Draw &draw, bool whateverTheSetting = false)
 {
 	if (!whateverTheSetting && !(atmosphere::Setting(atmosphere::Knob::Rims) > 0))
 		return false;
-	return (draw.tile == TileType::LeftTriangle || draw.tile == TileType::RightTriangle) && name.starts_with("tiles/town");
+	// A trapezoid is the floor's triangle with the foot of a wall above it, and a floor piece with grass or the like
+	// over it is drawn in two, its upper part as a square of its own (named ...f): only straight slanted floor edges in
+	// them are touched (HealDarkRims).
+	const bool floorEdges = draw.tile == TileType::LeftTriangle || draw.tile == TileType::RightTriangle
+	    || draw.tile == TileType::LeftTrapezoid || draw.tile == TileType::RightTrapezoid
+	    || (draw.tile == TileType::TransparentSquare && name.ends_with("f"));
+	return floorEdges && name.starts_with("tiles/town");
 }
 
 /**

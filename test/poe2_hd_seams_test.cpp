@@ -303,11 +303,42 @@ TEST(HdSeams, DarkRimAlongASlantedEdgeIsLightened)
 		picture.Set(x + 1, y, { 40, 40, 40, 255 });
 	}
 	EXPECT_GT(hd::HealDarkRims(picture.pixels.data(), 64, 62, 64 * 4, Scale), 0);
-	// All but the last two rows at the tip, too narrow to tell.
-	for (int y = 33; y < 60; y++) {
+	// Away from where the dark rim starts and the tip (a few rows each way it is brought up part way).
+	for (int y = 37; y < 56; y++) {
 		const int x = RimStart(picture, y);
 		EXPECT_EQ(picture.At(x, y)[0], 100) << y;
 		EXPECT_EQ(picture.At(x + 1, y)[0], 100) << y;
+		// The art inside it is as it was.
+		EXPECT_EQ(picture.At(x + 3, y)[0], 100) << y;
+	}
+}
+
+TEST(HdSeams, LightRimAndTheTopOfEachStepAreEvenedToo)
+{
+	// A rim lighter than the dirt is brought down to it.
+	Picture light = FloorHalf(100);
+	for (int y = 33; y < 60; y++) {
+		const int x = RimStart(light, y);
+		light.Set(x, y, { 160, 160, 160, 255 });
+	}
+	EXPECT_GT(hd::HealDarkRims(light.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+	for (int y = 37; y < 56; y++)
+		EXPECT_EQ(light.At(RimStart(light, y), y)[0], 100) << y;
+	// The top of each step of the upper edge (the pixels with no art above them) came out dark: seen down the columns.
+	Picture tops = FloorHalf(100);
+	for (int x = 8; x < 60; x++) {
+		int y = 0;
+		while (tops.At(x, y)[3] != 255)
+			y++;
+		tops.Set(x, y, { 60, 60, 60, 255 });
+	}
+	EXPECT_GT(hd::HealDarkRims(tops.pixels.data(), 64, 62, 64 * 4, Scale), 0);
+	for (int x = 20; x < 50; x++) {
+		int y = 0;
+		while (tops.At(x, y)[3] != 255)
+			y++;
+		EXPECT_NEAR(tops.At(x, y)[0], 100, 4) << x;
+		EXPECT_EQ(tops.At(x, y + 3)[0], 100) << x;
 	}
 }
 
