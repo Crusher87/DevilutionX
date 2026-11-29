@@ -4340,10 +4340,12 @@ const WaterMask &WaterMaskOf(int piece)
 
 // The crack in Tristram's ground that leads down to Hell, south-west by Pepin's (Curtis
 // 2026-11-28: "for a crack in the earth to HELL this should have a little more JUICE"). Its art paints it red inside
-// and nothing more; here the fire down in it lives: a slow glow of magma moving along it and breathing, its red light
-// on the ground, people and smoke round it, embers and smoke rising out of it, steam where the rain falls into it, and
-// now and then a deeper surge, as if something below stirred. The crack's hot parts are found in the game's own
-// picture of its pieces, so all of it follows the art, opened or closed. Looks only (feel "hellcrack").
+// and nothing more; here the fire down in it lives: a slow glow moving along it and breathing, its red light on the
+// ground, people and smoke round it, dark smoke curling up out of it with ash drifting down round it, the air over it
+// wavering in the heat, steam where the rain falls into it, now and then a deeper surge as if something below stirred,
+// and now and then a shadow sliding along under the glow, as if something passed beneath. No sparks: it is a way down
+// to Hell, not a lava pool (Curtis 2026-11-29, his picks 1, 2 and 4). The crack's hot parts are found in the game's
+// own picture of its pieces, so all of it follows the art, opened or closed. Looks only (feel "hellcrack").
 
 /** @brief A small patch of the crack that is red-hot in its art: where (world pixels, on the floor), how hot (0 to 1), and how far along the crack. */
 struct CrackHeat {
@@ -4364,6 +4366,14 @@ struct HellCrackState {
 	/** @brief A surge: how strong it is now (1 at its start, dying away) and the ambient time of the next. */
 	float surge = 0;
 	float nextSurge = 0;
+	/**
+	 * @brief Something passing under it: the ambient time its shadow set off along the crack (below 0 while none is),
+	 * which way it goes (1 or -1), how long it takes, and the ambient time of the next.
+	 */
+	float shadowFrom = -1;
+	float shadowWay = 1;
+	float shadowMs = 3000;
+	float nextShadow = 0;
 };
 HellCrackState HellCrack;
 
@@ -4542,6 +4552,25 @@ void FindHellCrack()
 	}
 	crack.found = true;
 	crack.nextSurge = AmbientTime + Random(6000, 14000);
+	crack.shadowFrom = -1;
+	crack.nextShadow = AmbientTime + Random(5000, 12000);
+}
+
+/** @brief How much of the crack's glow the shadow passing under it hides at a place along it now, 0 to 1. */
+float CrackShadow(float along)
+{
+	const HellCrackState &crack = HellCrack;
+	if (crack.shadowFrom < 0)
+		return 0;
+	const float t = (AmbientTime - crack.shadowFrom) / crack.shadowMs;
+	if (t < 0 || t > 1)
+		return 0;
+	// It comes in from past one end and goes out past the other, a long soft shape, slowing a little in the middle.
+	const float eased = t + 0.08F * std::sin(2 * Pi * t);
+	const float reach = crack.half + 40;
+	const float at = crack.shadowWay * (-reach + 2 * reach * eased);
+	const float d = (along - at) / 26.F;
+	return 0.8F * std::exp(-d * d);
 }
 
 /**
@@ -4553,7 +4582,7 @@ float CrackGlow(float along, float surge)
 	const float t = AmbientTime;
 	const float roll = 0.5F + 0.5F * std::sin(t * 0.0009F - along * 0.045F);
 	const float stir = 0.5F + 0.5F * std::sin(t * 0.0023F + along * 0.13F + 1.7F);
-	return 0.55F + 0.55F * roll + 0.2F * stir + 1.1F * surge;
+	return (0.55F + 0.55F * roll + 0.2F * stir + 1.1F * surge) * (1 - CrackShadow(along));
 }
 
 /** @brief The crack's hot parts, chosen as often as they're hot: where embers, smoke and steam come out of it. */
@@ -4568,7 +4597,7 @@ const CrackHeat &RandomCrackHeat()
 	return hot[static_cast<size_t>(Random(0, static_cast<float>(hot.size()) - 0.001F))];
 }
 
-/** @brief Embers and smoke out of the crack, steam where the rain falls into it, and now and then a surge from below. */
+/** @brief Smoke and ash out of the crack, steam where the rain falls into it, now and then a surge from below, and now and then a shadow passing under it. */
 void EmitHellCrack(float ms)
 {
 	const float strength = atmosphere::Strength(atmosphere::Knob::HellCrack);
@@ -4587,46 +4616,62 @@ void EmitHellCrack(float ms)
 		surging = true;
 		crack.nextSurge = AmbientTime + Random(0.6F, 1.4F) * 1000 * atmosphere::Value("crack_surge_s", 15) / std::max(std::min(strength, 2.F), 0.5F);
 	}
+	// Now and then something passes under it: its shadow slides along beneath the glow (CrackShadow), and the light on
+	// the ground dims with it.
+	const float shadowEvery = atmosphere::Value("crack_shadow_s", 30);
+	if (shadowEvery > 0 && crack.shadowFrom < 0 && AmbientTime >= crack.nextShadow) {
+		crack.shadowFrom = AmbientTime;
+		crack.shadowWay = Random(0, 1) < 0.5F ? -1.F : 1.F;
+		crack.shadowMs = Random(2400, 4200);
+	}
+	if (crack.shadowFrom >= 0 && AmbientTime > crack.shadowFrom + crack.shadowMs) {
+		crack.shadowFrom = -1;
+		crack.nextShadow = AmbientTime + Random(0.6F, 1.4F) * 1000 * std::max(shadowEvery, 3.F);
+	}
 	const float size = std::max(crack.half / 40.F, 1.F);
 	const weather::State &sky = weather::Current();
 	const float wind = sky.wind;
-	// Embers: bright specks thrown up from its hottest places, drifting on the air as they cool from yellow to dull red.
-	const float many = strength * atmosphere::Value("crack_embers", 1);
-	const int embers = Occurrences(5.F * size * many * (1 + 4 * crack.surge), ms) + (surging ? static_cast<int>(18 * size * std::min(many, 2.F)) : 0);
-	for (int i = 0; i < embers; i++) {
-		const CrackHeat &h = RandomCrackHeat();
-		Particle p;
-		p.pos = h.at + Vec { Random(-3, 3), Random(-1.5F, 1.5F) };
-		p.vel = { Random(-10, 10) + wind * 22, Random(-4, 4) };
-		p.vz = Random(20, 55) * (1 + crack.surge);
-		p.gravity = -7;
-		p.drag = 0.5F;
-		p.life = Random(1200, 2800);
-		p.size0 = Random(0.9F, 1.7F);
-		p.size1 = 0.2F;
-		p.c0 = { 255, 205, 120 };
-		p.c1 = { 190, 35, 8 };
-		p.alpha = 0.9F;
-		AddParticle(p);
-	}
-	// Smoke, dark and slow, lit red from below where it leaves the crack.
-	const int smoke = Occurrences(0.9F * size * many * (1 + 2 * crack.surge), ms) + (surging ? 3 : 0);
+	// Smoke, dark and thick, curling slowly up out of it, lit red from below where it leaves the crack; a surge heaves
+	// up a belch of it.
+	const float many = strength * atmosphere::Value("crack_smoke", 1);
+	const int smoke = Occurrences(2.6F * size * many * (1 + 1.5F * crack.surge), ms) + (surging ? static_cast<int>(8 * size * std::min(many, 2.F)) : 0);
 	for (int i = 0; i < smoke; i++) {
 		const CrackHeat &h = RandomCrackHeat();
 		Particle p;
-		p.pos = h.at + Vec { Random(-2, 2), 0 };
-		p.vel = { Random(-4, 4) + wind * 16, 0 };
-		p.vz = Random(10, 20);
-		p.life = Random(2600, 4200);
-		p.size0 = 4;
-		p.size1 = Random(18, 28);
-		p.c0 = { 70, 30, 22 };
-		p.c1 = { 26, 22, 21 };
-		p.alpha = 0.12F;
+		p.pos = h.at + Vec { Random(-3, 3), Random(-1, 1) };
+		p.vel = { Random(-6, 6) + wind * 14, 0 };
+		p.vz = Random(12, 22) * (1 + 0.8F * crack.surge);
+		p.drag = 0.15F;
+		p.life = Random(4200, 6800);
+		p.size0 = Random(5, 7);
+		p.size1 = Random(28, 42);
+		p.c0 = { 125, 38, 20 };
+		p.c1 = { 18, 16, 17 };
+		p.alpha = Random(0.32F, 0.45F);
 		p.shape = Shape::Puff;
 		AddParticle(p);
 	}
-	// Rain falling into it boils off as steam, pale, quick and thin, more the harder it rains; and spits now and then.
+	// Ash: pale flakes drifting down round it out of the smoke, settling on the ground for a moment before they're gone.
+	const float ash = strength * atmosphere::Value("crack_ash", 1);
+	for (int i = Occurrences(3.5F * size * ash, ms); i > 0; i--) {
+		const float side = Random(-1, 1) * (crack.half + 50);
+		Particle p;
+		p.pos = crack.middle + crack.way * side + Vec { Random(-30, 30), Random(-18, 18) };
+		p.z = Random(50, 120);
+		p.vel = { Random(-5, 5) + wind * 20, Random(-2, 2) };
+		p.vz = Random(-9, -4);
+		p.gravity = 1.5F;
+		p.drag = 0.3F;
+		p.life = Random(6000, 9000);
+		p.size0 = Random(0.6F, 1.1F);
+		p.size1 = p.size0 * 0.8F;
+		p.c0 = { 112, 106, 100 };
+		p.c1 = { 70, 67, 65 };
+		p.alpha = Random(0.45F, 0.7F);
+		p.shape = Shape::Chunk;
+		AddParticle(p);
+	}
+	// Rain falling into it boils off as steam, pale, quick and thin, more the harder it rains.
 	if (sky.kind == weather::Kind::Rain && sky.strength > 0.02F) {
 		for (int i = Occurrences(5.F * size * sky.strength * std::min(strength, 2.F), ms); i > 0; i--) {
 			const CrackHeat &h = RandomCrackHeat();
@@ -4643,13 +4688,6 @@ void EmitHellCrack(float ms)
 			p.shape = Shape::Puff;
 			AddParticle(p);
 		}
-		for (int i = Occurrences(1.5F * size * sky.strength * std::min(strength, 2.F), ms); i > 0; i--)
-			Spray(RandomCrackHeat().at, 2, 10, 35, 180, 380, Shape::Streak, { 255, 230, 170 }, { 230, 80, 20 }, 1.F, 0.3F, 40, 90, 260, 1.F, 0.8F);
-	}
-	if (surging) {
-		// The surge: the crack's fire heaves up, throwing a spray of sparks along it.
-		for (int i = 0; i < 3; i++)
-			Spray(RandomCrackHeat().at, 4, 15, 45, 300, 650, Shape::Streak, { 255, 225, 150 }, { 220, 60, 10 }, 1.3F, 0.4F, 60, 130, 220, 1.F, 0.9F);
 	}
 }
 
@@ -10764,6 +10802,30 @@ void SoftOvalDisc(Batch &batch, Vec centre, float rx, float ry, Rgb colour, floa
 }
 
 /**
+ * @brief The shadow of whatever passes under the Hell crack (CrackShadow), dark on the floor along it as it goes: the
+ * glow it hides dims by itself, and this darkens the red the crack's own art is painted with.
+ */
+void DrawCrackShadow()
+{
+	const HellCrackState &crack = HellCrack;
+	if (leveltype != DTYPE_TOWN || !crack.found || crack.shadowFrom < 0 || atmosphere::Strength(atmosphere::Knob::HellCrack) <= 0)
+		return;
+	const float t = (AmbientTime - crack.shadowFrom) / crack.shadowMs;
+	if (t < 0 || t > 1)
+		return;
+	const float eased = t + 0.08F * std::sin(2 * Pi * t);
+	const float reach = crack.half + 40;
+	const float at = crack.shadowWay * (-reach + 2 * reach * eased);
+	// Only over the crack itself: it fades in and out as it reaches the crack's ends.
+	const float over = std::clamp((crack.half + 10 - std::abs(at)) / 30.F, 0.F, 1.F);
+	if (over <= 0)
+		return;
+	const Vec centre = crack.middle + crack.way * at;
+	SoftOvalDisc(GroundDark, centre, 30, 13, { 4, 0, 0 }, 0.55F * over);
+	SoftOvalDisc(GroundDark, centre, 16, 7, { 4, 0, 0 }, 0.35F * over);
+}
+
+/**
  * @brief The swirl: a smooth sheet of light turning into the eye, like the classic portal's bands but without a line
  * in it. A polar mesh whose vertices are lit by two soft spiral waves, so the light flows inward as it turns.
  */
@@ -12395,6 +12457,8 @@ struct SceneTargets {
 };
 
 SceneTargets Scene;
+/** @brief The effects' pixels to the UI's, as the last frame's effects were drawn (Render's toLogical). */
+float SceneToLogical = 1;
 
 /**
  * @brief After drawing into a texture of the effects' own: back to where the world is being drawn, the window or the
@@ -13312,9 +13376,11 @@ void Render(SDL_Renderer *renderer, Size worldSize, Size logicalSize)
 	DrawDebris();
 	DrawWeather();
 	DrawMarks();
+	DrawCrackShadow();
 	DrawAir();
 
 	const float toLogical = static_cast<float>(logicalSize.width) / static_cast<float>(worldSize.width);
+	SceneToLogical = toLogical;
 	const bool targets = Layer.ensure(renderer, worldSize);
 	const std::optional<SDL_Rect> cut = targets ? FillFloorMask(worldSize) : std::nullopt;
 	// Idea 66: the stream's reflections go on the water first, under every other effect.
@@ -13928,13 +13994,86 @@ int LensBuild(LensSheet &sheet, const LensLook &look, uint64_t lookMark)
 	return made;
 }
 
+/** @brief The air over the Hell crack, from just above the floor up to the height the heat wavers to, in world pixels. */
+constexpr float CrackHazeHigh = 120;
+
+/** @brief Whether the air over the Hell crack wavers in view (feel "hellcrack", crack_haze), so the world goes to its picture. */
+bool CrackHazeWanted()
+{
+	if (leveltype != DTYPE_TOWN || !HellCrack.found || atmosphere::Strength(atmosphere::Knob::HellCrack) <= 0 || atmosphere::Value("crack_haze", 1) <= 0)
+		return false;
+	return !OutOfView(HellCrack.middle - Vec { 0, CrackHazeHigh / 2 }, HellCrack.half + CrackHazeHigh);
+}
+
+/**
+ * @brief The air over the Hell crack wavers in its heat: the world's picture (Scene) laid back over itself through a
+ * fine mesh whose corners are pushed a little this way and that, in waves that run up through the air, strongest just
+ * over the crack and fading out to every edge, so it never shows where it stops. Drawn as the picture goes to the window.
+ */
+void DrawCrackHaze(SDL_Renderer *renderer)
+{
+	const HellCrackState &crack = HellCrack;
+	const float strength = std::min(atmosphere::Strength(atmosphere::Knob::HellCrack), 2.F) * atmosphere::Value("crack_haze", 1);
+	if (strength <= 0 || Scene.width <= 0 || Scene.height <= 0)
+		return;
+	// The air over the crack, in world pixels: along it and a little past its ends, from a little below it up.
+	const Vec e0 = crack.middle - crack.way * crack.half;
+	const Vec e1 = crack.middle + crack.way * crack.half;
+	const float left = std::min(e0.x, e1.x) - 34;
+	const float right = std::max(e0.x, e1.x) + 34;
+	const float top = std::min(e0.y, e1.y) - CrackHazeHigh;
+	const float bottom = std::max(e0.y, e1.y) + 14;
+	constexpr int Across = 28;
+	constexpr int Down = 22;
+	static std::vector<SDL_Vertex> vertices;
+	static std::vector<int> indices;
+	vertices.clear();
+	indices.clear();
+	const float amplitude = 1.1F * strength;
+	for (int j = 0; j <= Down; j++) {
+		const float v = static_cast<float>(j) / Down;
+		const float wy = top + (bottom - top) * v;
+		// Strongest a little over the crack, dying out up into the air and at its foot.
+		const float rows = std::clamp(v * 1.4F, 0.F, 1.F) * std::clamp((1 - v) * 5, 0.F, 1.F);
+		for (int i = 0; i <= Across; i++) {
+			const float u = static_cast<float>(i) / Across;
+			const float wx = left + (right - left) * u;
+			const float columns = std::sin(Pi * u);
+			const float weight = rows * columns;
+			// The waves run up through the air, fixed to the world so they don't swim when the view moves.
+			const float wave = 0.75F * std::sin(wy * 0.12F + AmbientTime * 0.0062F + wx * 0.02F) + 0.25F * std::sin(wy * 0.27F + AmbientTime * 0.0105F - wx * 0.05F);
+			const float lift = std::sin(wx * 0.09F + AmbientTime * 0.0051F + wy * 0.05F);
+			const Vec shown = ToScreen({ wx, wy }) * SceneToLogical;
+			const Vec seen = ToScreen({ wx + wave * amplitude * weight, wy + lift * amplitude * 0.45F * weight }) * SceneToLogical;
+			SDL_Vertex vertex;
+			vertex.position = { shown.x, shown.y };
+			vertex.color = { 255, 255, 255, static_cast<uint8_t>(std::clamp(weight * 1.6F, 0.F, 1.F) * 255) };
+			vertex.tex_coord = { seen.x * Scene.scaleX / static_cast<float>(Scene.width), seen.y * Scene.scaleY / static_cast<float>(Scene.height) };
+			vertices.push_back(vertex);
+		}
+	}
+	for (int j = 0; j < Down; j++) {
+		for (int i = 0; i < Across; i++) {
+			const int a = j * (Across + 1) + i;
+			const int b = a + 1;
+			const int c = a + Across + 1;
+			const int d = c + 1;
+			indices.insert(indices.end(), { a, b, d, a, d, c });
+		}
+	}
+	SDL_SetTextureBlendMode(Scene.full, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(renderer, Scene.full, vertices.data(), static_cast<int>(vertices.size()), indices.data(), static_cast<int>(indices.size()));
+	SDL_SetTextureBlendMode(Scene.full, SDL_BLENDMODE_NONE);
+}
+
 } // namespace
 
 bool BeginScene(SDL_Renderer *renderer, Size logicalSize)
 {
 	Scene.open = false;
 	Scene.fresh = false;
-	if (renderer == nullptr || !LensWet() || logicalSize.width <= 0 || logicalSize.height <= 0)
+	// (The world goes to its picture for the water on the screen, or for the air wavering over the Hell crack.)
+	if (renderer == nullptr || !(LensWet() || CrackHazeWanted()) || logicalSize.width <= 0 || logicalSize.height <= 0)
 		return false;
 	if (SDL_GetRenderTarget(renderer) != nullptr)
 		return false;
@@ -13974,53 +14113,57 @@ void EndScene(SDL_Renderer *renderer)
 		return;
 	Scene.open = false;
 	SDL_SetTextureBlendMode(Scene.full, SDL_BLENDMODE_NONE);
-	SDL_SetTextureBlendMode(Scene.quarter, SDL_BLENDMODE_NONE);
-	SDL_SetRenderTarget(renderer, Scene.quarter);
-	SDL_RenderCopy(renderer, Scene.full, nullptr, nullptr);
-	SDL_SetRenderTarget(renderer, Scene.eighth);
-	SDL_RenderCopy(renderer, Scene.quarter, nullptr, nullptr);
-	// What is bright in the town: the picture times itself.
-	SDL_SetRenderTarget(renderer, Scene.lamps);
-	SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_NONE);
-	SDL_RenderCopy(renderer, Scene.eighth, nullptr, nullptr);
-	SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_MOD);
-	SDL_RenderCopy(renderer, Scene.eighth, nullptr, nullptr);
-	SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_NONE);
-	// The far view: the town's lights small, under a band of the night sky (which lightning lights).
-	{
-		const weather::State &sky = weather::Current();
-		const std::array<float, 3> tint = atmosphere::Colour("rain_colour", { 0.74F, 0.82F, 0.95F });
-		const float bright = std::clamp(atmosphere::Value("lens_sky", 0.34F) + 0.6F * sky.flash, 0.F, 1.F);
-		int farWidth = 1;
-		int farHeight = 1;
-		SDL_QueryTexture(Scene.far, nullptr, nullptr, &farWidth, &farHeight);
-		const int town = std::max(static_cast<int>(static_cast<float>(farHeight) / (1 + LensSkyBand) + 0.5F), 1);
-		const SDL_Rect below { 0, farHeight - town, farWidth, town };
-		SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_NONE);
-		SDL_SetRenderTarget(renderer, Scene.far);
-		// (The sky is lightest overhead and darkens towards the roofs.)
-		const SDL_Color high { LensByte(tint[0] * bright), LensByte(tint[1] * bright), LensByte(tint[2] * bright), 255 };
-		const float dim = bright * 0.6F;
-		const SDL_Color low { LensByte(tint[0] * dim), LensByte(tint[1] * dim), LensByte(tint[2] * dim), 255 };
-		const float right = static_cast<float>(farWidth);
-		const float horizon = static_cast<float>(farHeight - town);
-		const std::array<SDL_Vertex, 4> band { { { { 0, 0 }, high, { 0, 0 } }, { { right, 0 }, high, { 0, 0 } }, { { right, horizon }, low, { 0, 0 } }, { { 0, horizon }, low, { 0, 0 } } } };
-		const std::array<int, 6> corners { 0, 1, 2, 0, 2, 3 };
-		SDL_BlendMode before = SDL_BLENDMODE_NONE;
-		SDL_GetRenderDrawBlendMode(renderer, &before);
-		SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-		SDL_RenderGeometry(renderer, nullptr, band.data(), 4, corners.data(), 6);
-		// Below it the wet ground, which gives back a little of the sky's light, and the town's lamps on that. (They are
-		// small and far off: shrunk this much they would all but vanish, so they are laid on several times over.)
-		const float ground = bright * std::clamp(atmosphere::Value("lens_ground", 0.32F), 0.F, 1.F);
-		SDL_SetRenderDrawColor(renderer, LensByte(tint[0] * ground), LensByte(tint[1] * ground), LensByte(tint[2] * ground), 255);
-		SDL_RenderFillRect(renderer, &below);
-		const int lamps = std::clamp(static_cast<int>(atmosphere::Value("lens_lamps", 3.F)), 0, 8);
-		SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_ADD);
-		for (int i = 0; i < lamps; i++)
-			SDL_RenderCopy(renderer, Scene.lamps, nullptr, &below);
-		SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_NONE);
-		SDL_SetRenderDrawBlendMode(renderer, before);
+	// Only the water on the screen looks through the smaller pictures and the far view.
+	const bool wet = LensWet();
+	if (wet) {
+		SDL_SetTextureBlendMode(Scene.quarter, SDL_BLENDMODE_NONE);
+		SDL_SetRenderTarget(renderer, Scene.quarter);
+		SDL_RenderCopy(renderer, Scene.full, nullptr, nullptr);
+		SDL_SetRenderTarget(renderer, Scene.eighth);
+		SDL_RenderCopy(renderer, Scene.quarter, nullptr, nullptr);
+		// What is bright in the town: the picture times itself.
+		SDL_SetRenderTarget(renderer, Scene.lamps);
+		SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_NONE);
+		SDL_RenderCopy(renderer, Scene.eighth, nullptr, nullptr);
+		SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_MOD);
+		SDL_RenderCopy(renderer, Scene.eighth, nullptr, nullptr);
+		SDL_SetTextureBlendMode(Scene.eighth, SDL_BLENDMODE_NONE);
+		// The far view: the town's lights small, under a band of the night sky (which lightning lights).
+		{
+			const weather::State &sky = weather::Current();
+			const std::array<float, 3> tint = atmosphere::Colour("rain_colour", { 0.74F, 0.82F, 0.95F });
+			const float bright = std::clamp(atmosphere::Value("lens_sky", 0.34F) + 0.6F * sky.flash, 0.F, 1.F);
+			int farWidth = 1;
+			int farHeight = 1;
+			SDL_QueryTexture(Scene.far, nullptr, nullptr, &farWidth, &farHeight);
+			const int town = std::max(static_cast<int>(static_cast<float>(farHeight) / (1 + LensSkyBand) + 0.5F), 1);
+			const SDL_Rect below { 0, farHeight - town, farWidth, town };
+			SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_NONE);
+			SDL_SetRenderTarget(renderer, Scene.far);
+			// (The sky is lightest overhead and darkens towards the roofs.)
+			const SDL_Color high { LensByte(tint[0] * bright), LensByte(tint[1] * bright), LensByte(tint[2] * bright), 255 };
+			const float dim = bright * 0.6F;
+			const SDL_Color low { LensByte(tint[0] * dim), LensByte(tint[1] * dim), LensByte(tint[2] * dim), 255 };
+			const float right = static_cast<float>(farWidth);
+			const float horizon = static_cast<float>(farHeight - town);
+			const std::array<SDL_Vertex, 4> band { { { { 0, 0 }, high, { 0, 0 } }, { { right, 0 }, high, { 0, 0 } }, { { right, horizon }, low, { 0, 0 } }, { { 0, horizon }, low, { 0, 0 } } } };
+			const std::array<int, 6> corners { 0, 1, 2, 0, 2, 3 };
+			SDL_BlendMode before = SDL_BLENDMODE_NONE;
+			SDL_GetRenderDrawBlendMode(renderer, &before);
+			SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+			SDL_RenderGeometry(renderer, nullptr, band.data(), 4, corners.data(), 6);
+			// Below it the wet ground, which gives back a little of the sky's light, and the town's lamps on that. (They are
+			// small and far off: shrunk this much they would all but vanish, so they are laid on several times over.)
+			const float ground = bright * std::clamp(atmosphere::Value("lens_ground", 0.32F), 0.F, 1.F);
+			SDL_SetRenderDrawColor(renderer, LensByte(tint[0] * ground), LensByte(tint[1] * ground), LensByte(tint[2] * ground), 255);
+			SDL_RenderFillRect(renderer, &below);
+			const int lamps = std::clamp(static_cast<int>(atmosphere::Value("lens_lamps", 3.F)), 0, 8);
+			SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_ADD);
+			for (int i = 0; i < lamps; i++)
+				SDL_RenderCopy(renderer, Scene.lamps, nullptr, &below);
+			SDL_SetTextureBlendMode(Scene.lamps, SDL_BLENDMODE_NONE);
+			SDL_SetRenderDrawBlendMode(renderer, before);
+		}
 	}
 	// (The window takes back its own scale and size here.) The picture goes on it at exactly its own size, each of its
 	// pixels on one of the window's, so the world is no softer for having gone through it. It is laid down at a scale of
@@ -14032,7 +14175,9 @@ void EndScene(SDL_Renderer *renderer)
 	SDL_RenderSetScale(renderer, 1, 1);
 	SDL_RenderCopy(renderer, Scene.full, nullptr, &whole);
 	SDL_RenderSetScale(renderer, Scene.scaleX, Scene.scaleY);
-	Scene.fresh = true;
+	if (CrackHazeWanted())
+		DrawCrackHaze(renderer);
+	Scene.fresh = wet;
 }
 
 void RenderLens(SDL_Renderer *renderer, Size worldSize, Size logicalSize)
