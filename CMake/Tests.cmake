@@ -72,6 +72,7 @@ set(tests
   poe2_vendor_items_test
   poe2_item_levels_test
   boss_drops_test
+  text_input_test
   poe2_modifiers_test
   poe2_crafting_test
   poe2_affix_glow_test
@@ -82,6 +83,8 @@ set(tests
   poe2_hd_logo_test
   poe2_hd_keep_test
   poe2_hd_seams_test
+  poe2_hd_light_seams_test
+  poe2_hd_wall_foot_test
   poe2_live_fire_test
   poe2_menu_intro_test
   poe2_rune_outline_test

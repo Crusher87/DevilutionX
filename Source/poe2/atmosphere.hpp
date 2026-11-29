@@ -163,10 +163,20 @@ enum class Knob : uint8_t {
 	React,
 	/** Blending in (a Maybe, off until asked for): worn floors catch a soft shine from the lamps and fires near them. */
 	Sheen,
+	/**
+	 * Not a look: each piece of a tile takes its light from points it shares with the pieces round it (hd_light_seams.hpp),
+	 * so no step in the light shows along the tiles' edges. At 0 each piece takes its light from points of its own, as before.
+	 */
+	LightSeams,
 	/** Town: the crack down to the Hive (Hellfire) glows and breathes, lights the ground round it red, and throws up embers, smoke and steam. */
 	HellCrack,
+	/**
+	 * Not a look: a wall's bottom piece is drawn as its floor in the floor's light and its wall in the wall's, pixel by
+	 * pixel (hd_wall_foot.hpp). At 0 (or with LightSeams at 0) it is cut along the floor's back edge, as before.
+	 */
+	WallFoot,
 };
-inline constexpr size_t NumKnobs = 59;
+inline constexpr size_t NumKnobs = 61;
 
 /** @brief How strong an effect is now: the option's level times its feel() setting; 0 when off or without HD Lighting. */
 float Strength(Knob knob);
