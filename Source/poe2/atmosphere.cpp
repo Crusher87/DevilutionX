@@ -110,6 +110,7 @@ constexpr std::array<KnobInfo, NumKnobs> Knobs { {
 	{ "hellcrack", 1.F, "town: the crack by Pepin's, the way down to Hell, glows and breathes, lights the ground and people round it red, sends up dark smoke with ash drifting down, the air over it wavers in the heat, it steams in the rain, now and then surges, and now and then a shadow slides along under its glow; 2 twice as much, 0 as the art has it" },
 	{ "wallfoot", 1.F, "the foot of a wall or a door and the floor in front of it each take their own light, pixel by pixel, so no step in the light shows across them; 0 cuts them along the floor's edge as before (also off with lightseams 0; works with Atmosphere off)" },
 	{ "rims", 1.F, "town: a few HD ground pictures have a dark rim along one edge that showed as a dotted black line between two tiles; it is lightened as the picture loads (Curtis 11-29); 0 shows the art as it is (works with Atmosphere off)" },
+	{ "windowlight", 1.F, "town: each lit window and doorway lays its own shape of light on the ground in front of it, panes and frame and all, wet or dry (Curtis 11-29, his pick 7); 2 twice as bright, 0 none" },
 } };
 
 /** @brief feel()'s settings, kept until the game closes. */

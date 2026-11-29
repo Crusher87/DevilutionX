@@ -168,7 +168,7 @@ enum class Knob : uint8_t {
 	 * so no step in the light shows along the tiles' edges. At 0 each piece takes its light from points of its own, as before.
 	 */
 	LightSeams,
-	/** Town: the crack by Pepin's, the way down to Hell, glows and breathes, lights the ground round it red, and throws up embers, smoke and steam. */
+	/** Town: the crack by Pepin's, the way down to Hell, glows and breathes, lights the ground round it red, sends up smoke and ash, and the air over it wavers. */
 	HellCrack,
 	/**
 	 * Not a look: a wall's bottom piece is drawn as its floor in the floor's light and its wall in the wall's, pixel by
@@ -177,8 +177,10 @@ enum class Knob : uint8_t {
 	WallFoot,
 	/** Not a look: a dark rim along a slanted edge of a town floor's HD picture is lightened as it loads (hd_seams.hpp), so no dotted black line shows between two tiles. */
 	Rims,
+	/** Town: each lit window and doorway lays its own shape of light on the ground in front of it, panes and all. */
+	WindowLight,
 };
-inline constexpr size_t NumKnobs = 62;
+inline constexpr size_t NumKnobs = 63;
 
 /** @brief How strong an effect is now: the option's level times its feel() setting; 0 when off or without HD Lighting. */
 float Strength(Knob knob);

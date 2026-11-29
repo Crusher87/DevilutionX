@@ -31,6 +31,7 @@ town	lens_ledge	1		How much water gathers at a panel's top edge before it spills
 town	lens_wet	1		How much darker a panel looks where water has run down it (wet stone darkens): 0 not at all, 1 a third darker, 2 much darker.
 town	wet_shine	1		How bright the lamps and lit windows shine back off wet ground (ideas 23 and 14): 0 none, 1 strong. The ground gets wet as it rains and dries in a few minutes after.
 town	wet_mirror	0.35		How bright the lights' mirror images are in wet ground (each lit window shows as its own panes upside down at the foot of its wall, a doorway as a tall patch of firelight, a lamp as a small streak). 0 none, 0.35 as is, 0.6 bright.
+town	window_patch	0.3		How bright the shape of light each lit window and doorway lays on the ground in front of it is (feel windowlight). 0 none, 0.3 as is, 0.6 twice as bright.
 town	crack_glow	1		The Hell crack (the way down to Hell by Pepin's): how bright its fire glows on the ground, rolling along it and breathing. 0 none, 1 as is, 2 twice as bright.
 town	crack_smoke	1		How much dark smoke curls up out of the Hell crack. 0 none, 1 as is, 2 twice as much.
 town	crack_ash	1		How much ash drifts down round the Hell crack. 0 none, 1 as is, 2 twice as much.
