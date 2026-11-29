@@ -32,6 +32,31 @@ town	lens_wet	1		How much darker a panel looks where water has run down it (wet 
 town	wet_shine	1		How bright the lamps and lit windows shine back off wet ground (ideas 23 and 14): 0 none, 1 strong. The ground gets wet as it rains and dries in a few minutes after.
 town	wet_mirror	0.35		How bright the lights' mirror images are in wet ground (each lit window shows as its own panes upside down at the foot of its wall, a doorway as a tall patch of firelight, a lamp as a small streak). 0 none, 0.35 as is, 0.6 bright.
 town	window_patch	0.3		How bright the shape of light each lit window and doorway lays on the ground in front of it is (feel windowlight). 0 none, 0.3 as is, 0.6 twice as bright.
+town	crow_count	5		Crows living in Tristram (feel crows; Curtis 2026-11-29). 0 none, 5 normal. feel("crows", 2) doubles it.
+town	crow_air_max	4		The most crows in the air at once, so the sky never fills up.
+town	crow_size	1		How big a crow is drawn: 1 as its pictures are made, 1.2 a fifth bigger.
+town	crow_speed	3.4		How fast a crow flies, in tiles a second.
+town	crow_height	95		How high a crow flies when it is going somewhere, in game pixels (a hero is about 75 tall).
+town	crow_scare	4.5		How close the hero may walk up before a crow takes off, in tiles. Standing still they let you come to 2; a fight scares them from twice as far.
+town	crow_follow	0.3		How often a crow that takes off goes after the hero for a while (circling a little behind and above), rather than somewhere else: 0 never, 1 every time. Never more than one every 30 seconds.
+town	crow_ground	0.35		How often a crow comes down on open ground to peck about, rather than on a roof top, a grave or a fence: 0 never, 1 always.
+town	crow_rain	0.12		How hard it has to rain before the crows fly off (0 to 1).
+town	crow_dry_ms	40000		How long after the rain stops before the first crow comes back, in milliseconds.
+town	crow_caw	1		How often crows caw: 0 never, 1 now and then, 2 twice as often. Never two close together.
+town	crow_caw_volume	0.45		How loud a caw is close by, 0 to 1 (further off is quieter). Needs recordings: assets\sounds\crow1.wav to crow8.wav (or .mp3).
+town	crow_caw_reach	20		How far off a caw is still heard, in tiles.
+town	crow_shadow	0.45		How dark a crow's shadow on the ground is: 0 none, 1 darkest. Fainter and wider the higher it flies.
+town	crow_lift	1.5		How much brighter than the light where it is a crow is drawn, in light levels (a black bird on a dark ground isn't seen at all).
+town	crow_sky_light	0.85		Up in the air or on a roof a crow takes at least this share of the evening sky's light.
+town	crow_shape	1		How strongly a crow with a shape map is lit by its shape: 0 flat, 1 as the rat, 2 twice.
+town	crow_fps	24		Frames a second the crows' loops are played at (flying, gliding, standing).
+town	crow_takeoff_ms	650		How long a take off takes, in milliseconds.
+town	crow_land_ms	650		How long a landing takes at the least, in milliseconds.
+town	crow_hop_ms	420		How long a hop takes, in milliseconds.
+town	crow_peck_ms	700		How long a peck takes, in milliseconds.
+town	crow_caw_ms	900		How long a caw takes, in milliseconds.
+town	crow_perch_sink	2		How far down into the top edge of a roof, post, wall or grave stone a crow sits, in game pixels, so its feet are on it and not over it.
+town	crow_standin	0		TESTING ONLY: 1 draws plain stand-in birds while there is no real crow art. Leave at 0.
 town	crack_glow	1		The Hell crack (the way down to Hell by Pepin's): how bright its fire glows on the ground, rolling along it and breathing. 0 none, 1 as is, 2 twice as bright.
 town	crack_smoke	1		How much dark smoke curls up out of the Hell crack. 0 none, 1 as is, 2 twice as much.
 town	crack_ash	1		How much ash drifts down round the Hell crack. 0 none, 1 as is, 2 twice as much.

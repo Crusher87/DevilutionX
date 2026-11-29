@@ -179,8 +179,10 @@ enum class Knob : uint8_t {
 	Rims,
 	/** Town: each lit window and doorway lays its own shape of light on the ground in front of it, panes and all. */
 	WindowLight,
+	/** Town: a few crows live in Tristram (crows.hpp). */
+	Crows,
 };
-inline constexpr size_t NumKnobs = 63;
+inline constexpr size_t NumKnobs = 64;
 
 /** @brief How strong an effect is now: the option's level times its feel() setting; 0 when off or without HD Lighting. */
 float Strength(Knob knob);

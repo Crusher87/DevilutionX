@@ -111,6 +111,7 @@ constexpr std::array<KnobInfo, NumKnobs> Knobs { {
 	{ "wallfoot", 1.F, "the foot of a wall or a door and the floor in front of it each take their own light, pixel by pixel, so no step in the light shows across them; 0 cuts them along the floor's edge as before (also off with lightseams 0; works with Atmosphere off)" },
 	{ "rims", 1.F, "town: a few HD ground pictures have a dark rim along one edge that showed as a dotted black line between two tiles; it is lightened as the picture loads (Curtis 11-29); 0 shows the art as it is (works with Atmosphere off)" },
 	{ "windowlight", 1.F, "town: each lit window and doorway lays its own shape of light on the ground in front of it, panes and frame and all, wet or dry (Curtis 11-29, his pick 7); 2 twice as bright, 0 none" },
+	{ "crows", 1.F, "town: a few crows sit on the roofs, graves and fences, peck about, caw now and then, wheel overhead, sometimes trail you, scatter when you come running or fight, and fly off when it rains (Curtis 11-29); 2 twice as many, 0 none" },
 } };
 
 /** @brief feel()'s settings, kept until the game closes. */

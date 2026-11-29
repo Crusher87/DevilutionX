@@ -42,6 +42,8 @@
 #include "options.h"
 #include "poe2/atmosphere.hpp"
 #include "poe2/carved_bodies.hpp"
+#include "poe2/crow_standin.hpp"
+#include "poe2/crows.hpp"
 #include "poe2/hd_batch.hpp"
 #include "poe2/hd_light.hpp"
 #include "poe2/hd_light_seams.hpp"
@@ -61,6 +63,7 @@
 #include "utils/sdl_mutex.h"
 #include "utils/sdl_thread.h"
 #include "utils/sdl_wrap.h"
+#include "utils/str_cat.hpp"
 
 namespace devilution {
 
@@ -343,6 +346,30 @@ struct PropDraw {
 	props::Shape shape;
 };
 std::vector<PropDraw> PropDraws;
+/**
+ * @brief A crow this frame (crows.hpp): its tile's floor middle at (x, y) in the world buffer. One on the ground is drawn
+ * just before the recorded draw `at`, among the walls and sprites; one in the air or on a roof over the whole world
+ * (CrowSkyDraws), its shadow alone (`shadowOnly`) lying on the ground among the rest.
+ */
+struct CrowDraw {
+	size_t at;
+	float x;
+	float y;
+	crows::Sprite sprite;
+	bool shadowOnly;
+};
+std::vector<CrowDraw> CrowDraws;
+std::vector<CrowDraw> CrowSkyDraws;
+/** @brief A crow's sheet for one thing it does (crows::art): from the HD folder, or the stand-in (crow_standin.hpp). */
+struct CrowSheet {
+	SDL_Texture *texture = nullptr;
+	/** @brief Split by the way each part faces, from its shape map (_n), if it has one. */
+	HdArt shape;
+	int frames = 0;
+	/** @brief 0 not looked for yet, 1 asked of the reader, 2 have it, 3 there is none. */
+	int state = 0;
+};
+std::array<CrowSheet, crows::NumAnims> CrowSheets;
 /** @brief Set when the HD world was drawn in this present, with where: RenderOver then draws the moments over the effects. */
 bool OverPending = false;
 SDL_Rect OverClip {};
@@ -725,6 +752,15 @@ void DestroyTextures()
 		texture = nullptr;
 	}
 	RatRunShape.shaped = false;
+	for (CrowSheet &sheet : CrowSheets) {
+		if (sheet.texture != nullptr && CacheRenderer != nullptr)
+			SDL_DestroyTexture(sheet.texture);
+		for (SDL_Texture *&texture : sheet.shape.shape) {
+			if (texture != nullptr && CacheRenderer != nullptr)
+				SDL_DestroyTexture(texture);
+		}
+		sheet = CrowSheet {};
+	}
 	light::Reset();
 }
 
@@ -7066,6 +7102,210 @@ void DrawProp(SDL_Renderer *renderer, const PropDraw &prop, float toLogical)
 	SDL_RenderGeometry(renderer, texture, vertices.data(), static_cast<int>(shape.pairs * 2), indices.data(), used);
 }
 
+/**
+ * @brief A crow's sheet for one thing it does, once it is in: the HD folder's props\crow\crow_<name>.png (and its shape
+ * map, _n), else the stand-in when that is on; null when there is neither.
+ */
+CrowSheet *CrowSheetOf(SDL_Renderer *renderer, crows::Anim anim)
+{
+	CrowSheet &sheet = CrowSheets[static_cast<size_t>(anim)];
+	if (sheet.state == 2)
+		return &sheet;
+	if (sheet.state == 3)
+		return nullptr;
+	const std::string name = StrCat("props/crow/crow_", crows::AnimName(anim));
+	const std::string path = PicturePath(name);
+	const std::string mapPath = PicturePath(name + "_n");
+	if (ReaderOn() && (!PictureIsIn(path, false) || !PictureIsIn(mapPath, false))) {
+		sheet.state = 1;
+		return nullptr;
+	}
+	sheet.state = 3;
+	constexpr int Cell = crows::art::CellPixels;
+	if (SDL_Surface *loaded = TakePicture(path, false); loaded != nullptr) {
+		if (loaded->h == Cell * crows::Ways && loaded->w >= Cell && loaded->w % Cell == 0) {
+			sheet.texture = SDL_CreateTextureFromSurface(renderer, loaded);
+			sheet.frames = loaded->w / Cell;
+			if (SDL_Surface *map = TakePicture(mapPath, false); map != nullptr && sheet.texture != nullptr) {
+				SDL_Surface *picture = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
+				if (picture != nullptr && map->w == loaded->w && map->h == loaded->h) {
+					MakeShapeFrom(renderer, sheet.shape, picture, map, false, false);
+				} else {
+					LogWarn("HD: {} is not the size of the crow's sheet: the crow is lit flat", mapPath);
+					SDL_FreeSurface(map);
+				}
+				if (picture != nullptr)
+					SDL_FreeSurface(picture);
+			}
+		} else {
+			LogWarn("HD: {} is {}x{}: a crow's sheet is {} pixels a frame across and {} down ({} ways)", path, loaded->w, loaded->h, Cell, Cell * crows::Ways, crows::Ways);
+		}
+		SDL_FreeSurface(loaded);
+	}
+	// STAND-IN: plain bird shapes painted by code while there is no real crow (crow_standin.hpp says how to take them out).
+	if (sheet.texture == nullptr) {
+		std::vector<uint8_t> rgba;
+		int frames = 0;
+		if (crows::standin::Sheet(anim, frames, rgba)) {
+			sheet.texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, frames * Cell, Cell * crows::Ways);
+			if (sheet.texture != nullptr)
+				SDL_UpdateTexture(sheet.texture, nullptr, rgba.data(), frames * Cell * 4);
+			sheet.frames = frames;
+		}
+	}
+	if (sheet.texture == nullptr)
+		return nullptr;
+	SDL_SetTextureBlendMode(sheet.texture, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureScaleMode(sheet.texture, SDL_ScaleModeLinear);
+	sheet.state = 2;
+	return &sheet;
+}
+
+/** @brief The sheet a crow is drawn from for what it does: its own, or the nearest it has (flying for the air, standing for the ground). */
+CrowSheet *CrowSheetFor(SDL_Renderer *renderer, crows::Anim anim, bool &own)
+{
+	using crows::Anim;
+	own = true;
+	if (CrowSheet *sheet = CrowSheetOf(renderer, anim); sheet != nullptr)
+		return sheet;
+	own = false;
+	const bool inAir = anim == Anim::Fly || anim == Anim::Glide || anim == Anim::TakeOff || anim == Anim::Land;
+	for (const Anim other : inAir ? std::array<Anim, 3> { Anim::Fly, Anim::Glide, Anim::Stand } : std::array<Anim, 3> { Anim::Stand, Anim::Glide, Anim::Fly }) {
+		if (other != anim) {
+			if (CrowSheet *sheet = CrowSheetOf(renderer, other); sheet != nullptr)
+				return sheet;
+		}
+	}
+	return nullptr;
+}
+
+/** @brief Where a point in tiles is, in game pixels from the middle of the floor of the tile at (tileX, tileY). */
+void CrowFromTile(float x, float y, float tileX, float tileY, float &px, float &py)
+{
+	const float dx = x - tileX;
+	const float dy = y - tileY;
+	px = (dx - dy) * 32;
+	py = (dx + dy) * 16;
+}
+
+/** @brief A crow's shadow on the ground under it: a soft dark spot, wider and fainter the higher it is. */
+void DrawCrowShadow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
+{
+	const crows::Sprite &crow = draw.sprite;
+	const float strength = crow.shadow * std::clamp(atmosphere::Value("crow_shadow", 0.45F), 0.F, 1.F) * crow.alpha;
+	if (strength <= 0.01F || BlobTexture == nullptr)
+		return;
+	// Only where there is light to take away: none in the dark.
+	const light::Rgb lit = light::At(crow.x, crow.y);
+	const float bright = std::clamp((lit.r + lit.g + lit.b) / 3 * 2, 0.F, 1.F);
+	float px;
+	float py;
+	CrowFromTile(crow.x, crow.y, std::round(crow.x), std::round(crow.y), px, py);
+	const float size = std::clamp(atmosphere::Value("crow_size", 1.F), 0.4F, 2.5F);
+	const float wide = (12 + crow.lift * 0.12F) * size;
+	const SDL_FPoint middle = OnScreenAt(draw.x + px, draw.y + py, toLogical);
+	const float unit = static_cast<float>(Scale) * toLogical;
+	const SDL_FRect where { middle.x - wide * unit / 2, middle.y - wide * unit / 4, wide * unit, wide * unit / 2 };
+	SDL_SetTextureColorMod(BlobTexture, 0, 0, 0);
+	SDL_SetTextureAlphaMod(BlobTexture, ColourByte(strength * bright));
+	SDL_RenderCopyF(renderer, BlobTexture, nullptr, &where);
+	SDL_SetTextureAlphaMod(BlobTexture, 255);
+	SDL_SetTextureColorMod(BlobTexture, 255, 255, 255);
+}
+
+/** @brief A crow, drawn from its sheet in the light where it is (on its shape where its sheet has a shape map). */
+void DrawCrow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
+{
+	if (draw.shadowOnly) {
+		DrawCrowShadow(renderer, draw, toLogical);
+		return;
+	}
+	const crows::Sprite &crow = draw.sprite;
+	if (crow.alpha <= 0)
+		return;
+	if (!crow.sky)
+		DrawCrowShadow(renderer, draw, toLogical);
+	bool own = true;
+	CrowSheet *sheet = CrowSheetFor(renderer, crow.anim, own);
+	if (sheet == nullptr || sheet->frames <= 0)
+		return;
+	int frame = 0;
+	if (!own || crows::Loops(crow.anim)) {
+		const float fps = std::clamp(atmosphere::Value("crow_fps", 24.F), 4.F, 60.F);
+		frame = static_cast<int>(crow.time * fps / 1000) % sheet->frames;
+	} else {
+		frame = std::min(static_cast<int>(crow.progress * static_cast<float>(sheet->frames)), sheet->frames - 1);
+	}
+	// Each its own size, a little.
+	const float size = std::clamp(atmosphere::Value("crow_size", 1.F), 0.4F, 2.5F) * (0.92F + 0.16F * static_cast<float>((crow.id * 2654435761U) >> 24) / 255);
+	float px;
+	float py;
+	CrowFromTile(crow.x, crow.y, std::round(crow.x), std::round(crow.y), px, py);
+	const float wide = static_cast<float>(crows::art::CellPixels) / Scale * size;
+	const float left = px - crows::art::AnchorX * size;
+	const float top = py - crow.lift - crows::art::AnchorY * size;
+	const SDL_FPoint corner = OnScreenAt(draw.x + left, draw.y + top, toLogical);
+	const float unit = static_cast<float>(Scale) * toLogical;
+	if (!OnScreen(SDL_FRect { corner.x, corner.y, wide * unit, wide * unit }, 0))
+		return;
+	// The light where it is: on the ground the floor's; up in the air or on a roof, at least the evening sky's. A
+	// black bird is a little lifted so it reads as a bird and not a hole.
+	light::Rgb here = light::At(crow.x, crow.y);
+	if (crow.sky) {
+		const light::Rgb sky = light::Sky();
+		const float share = std::clamp(atmosphere::Value("crow_sky_light", 0.85F), 0.F, 2.F);
+		here = { std::max(here.r, sky.r * share), std::max(here.g, sky.g * share), std::max(here.b, sky.b * share) };
+	}
+	const Colour3 light = ToColour(light::Boost(here, std::clamp(atmosphere::Value("crow_lift", 1.5F), 0.F, 4.F)));
+	const float u0 = static_cast<float>(frame) / static_cast<float>(sheet->frames);
+	const float u1 = static_cast<float>(frame + 1) / static_cast<float>(sheet->frames);
+	const float v0 = static_cast<float>(crow.way) / crows::Ways;
+	const float v1 = static_cast<float>(crow.way + 1) / crows::Ways;
+	const SDL_Color shade { ColourByte(light[0]), ColourByte(light[1]), ColourByte(light[2]), ColourByte(crow.alpha) };
+	std::array<SDL_Vertex, 4> vertices {
+		SDL_Vertex { OnScreenAt(draw.x + left, draw.y + top, toLogical), shade, { u0, v0 } },
+		SDL_Vertex { OnScreenAt(draw.x + left + wide, draw.y + top, toLogical), shade, { u1, v0 } },
+		SDL_Vertex { OnScreenAt(draw.x + left, draw.y + top + wide, toLogical), shade, { u0, v1 } },
+		SDL_Vertex { OnScreenAt(draw.x + left + wide, draw.y + top + wide, toLogical), shade, { u1, v1 } },
+	};
+	constexpr std::array<int, 6> Indices { 0, 1, 3, 0, 3, 2 };
+	SDL_Texture *texture = sheet->texture;
+	SDL_SetTextureColorMod(texture, 255, 255, 255);
+	SDL_SetTextureAlphaMod(texture, 255);
+	// Lit by its shape where it has a shape map, as the rat is (DrawRatRun).
+	std::array<float, NumShapeAxes> facing;
+	float least = std::numeric_limits<float>::max();
+	const bool shaped = sheet->shape.shaped && atmosphere::Setting(atmosphere::Knob::BodyLight) > 0 && atmosphere::Setting(atmosphere::Knob::Shapes) > 0
+	    && FacingShades(crow.x, crow.y, ShapeAxes.data(), facing.size(), facing.data(), CorpseMiddle, BodyGiven * std::clamp(atmosphere::Value("crow_shape", 1.F), 0.F, 3.F) * std::clamp(atmosphere::Setting(atmosphere::Knob::BodyLight), 0.F, 3.F));
+	if (shaped) {
+		for (size_t k = 0; k < NumShapeAxes; k++) {
+			if (sheet->shape.shape[k] != nullptr)
+				least = std::min(least, facing[k]);
+		}
+	}
+	if (!shaped || least == std::numeric_limits<float>::max()) {
+		SDL_RenderGeometry(renderer, texture, vertices.data(), static_cast<int>(vertices.size()), Indices.data(), static_cast<int>(Indices.size()));
+		return;
+	}
+	const auto tint = [&](const Colour3 &colour) {
+		for (SDL_Vertex &vertex : vertices)
+			vertex.color = SDL_Color { ColourByte(colour[0]), ColourByte(colour[1]), ColourByte(colour[2]), ColourByte(crow.alpha) };
+	};
+	tint({ light[0] * least, light[1] * least, light[2] * least });
+	SDL_RenderGeometry(renderer, texture, vertices.data(), static_cast<int>(vertices.size()), Indices.data(), static_cast<int>(Indices.size()));
+	for (size_t k = 0; k < NumShapeAxes; k++) {
+		SDL_Texture *side = sheet->shape.shape[k];
+		if (side == nullptr)
+			continue;
+		Colour3 more { light[0] * (facing[k] - least), light[1] * (facing[k] - least), light[2] * (facing[k] - least) };
+		for (int pass = 0; pass < 2 && std::max({ more[0], more[1], more[2] }) > 1.F / 255; pass++) {
+			tint(more);
+			SDL_RenderGeometry(renderer, side, vertices.data(), static_cast<int>(vertices.size()), Indices.data(), static_cast<int>(Indices.size()));
+			more = AboveFull(more);
+		}
+	}
+}
+
 /** @brief The bands an unseen monster's trace is drawn in, each pushed sideways by its own share of a wave. */
 constexpr int GhostBands = 10;
 
@@ -7535,6 +7775,12 @@ bool RenderLit(SDL_Renderer *renderer, Size worldSize, float toLogical, const st
 	}
 	const bool joined = DrawJoinedShadows(renderer, worldSize, toLogical);
 	size_t nextProp = 0;
+	size_t nextCrow = 0;
+	// Whether there are pictures to draw the crows with (they keep quiet without).
+	if (crows::Any()) {
+		bool own = true;
+		crows::SetDrawable(CrowSheetFor(renderer, crows::Anim::Fly, own) != nullptr);
+	}
 	for (size_t i = FloorEnd; i < Draws.size(); i++) {
 		const Draw &draw = Draws[i];
 		DrawingAt = i;
@@ -7542,6 +7788,8 @@ bool RenderLit(SDL_Renderer *renderer, Size worldSize, float toLogical, const st
 			DrawWallShadesAfter(renderer, i - 1);
 		while (nextProp < PropDraws.size() && PropDraws[nextProp].at <= i)
 			DrawProp(renderer, PropDraws[nextProp++], toLogical);
+		while (nextCrow < CrowDraws.size() && CrowDraws[nextCrow].at <= i)
+			DrawCrow(renderer, CrowDraws[nextCrow++], toLogical);
 		if (IsOutline(draw.style))
 			continue;
 		if (draw.ghost > 0) {
@@ -7595,6 +7843,11 @@ bool RenderLit(SDL_Renderer *renderer, Size worldSize, float toLogical, const st
 	WallShades.clear();
 	while (nextProp < PropDraws.size())
 		DrawProp(renderer, PropDraws[nextProp++], toLogical);
+	while (nextCrow < CrowDraws.size())
+		DrawCrow(renderer, CrowDraws[nextCrow++], toLogical);
+	// The crows in the air and on the roofs, over the whole world.
+	for (const CrowDraw &crow : CrowSkyDraws)
+		DrawCrow(renderer, crow, toLogical);
 	DrawFarVeil(renderer, toLogical, tint);
 	// Item and monster outlines glow on top of the light.
 	const Shading glow = Uniform(tint);
@@ -7639,20 +7892,37 @@ void RecordSpriteImpl(const Surface &out, Point position, ClxSprite clx, const u
 void RecordProps()
 {
 	// Only in the lit HD world: they are things of the Atmosphere option, which is nothing without its light.
-	if (!Recording || !RecordingLit || !HaveTile || !props::Any())
+	if (!Recording || !RecordingLit || !HaveTile)
 		return;
-	std::array<props::Shape, props::MaxAtTile> shapes;
-	const size_t count = props::At(CurrentTile, shapes);
 	const float x = static_cast<float>(RecordRegion.x + CurrentTileOrigin.x + TILE_WIDTH / 2);
 	const float y = static_cast<float>(RecordRegion.y + CurrentTileOrigin.y - TILE_HEIGHT / 2);
-	for (size_t i = 0; i < count; i++)
-		PropDraws.push_back({ Draws.size(), x, y, shapes[i] });
+	if (props::Any()) {
+		std::array<props::Shape, props::MaxAtTile> shapes;
+		const size_t count = props::At(CurrentTile, shapes);
+		for (size_t i = 0; i < count; i++)
+			PropDraws.push_back({ Draws.size(), x, y, shapes[i] });
+	}
+	// The crows whose ground is this tile: on the ground among the rest, in the air or on a roof over it all.
+	for (size_t i = 0; i < crows::Count(); i++) {
+		const crows::Sprite &crow = crows::Get(i);
+		if (static_cast<int>(std::lround(crow.x)) != CurrentTile.x || static_cast<int>(std::lround(crow.y)) != CurrentTile.y)
+			continue;
+		if (!crow.sky) {
+			CrowDraws.push_back({ Draws.size(), x, y, crow, false });
+			continue;
+		}
+		if (crow.shadow > 0)
+			CrowDraws.push_back({ Draws.size(), x, y, crow, true });
+		CrowSkyDraws.push_back({ Draws.size(), x, y, crow, false });
+	}
 }
 
 void BeginWorld(const Surface &out, Rectangle viewport)
 {
 	Draws.clear();
 	PropDraws.clear();
+	CrowDraws.clear();
+	CrowSkyDraws.clear();
 	LightArena.clear();
 	PendingOutline = nullptr;
 	ViewportOffsetX = viewport.position.x;
@@ -8238,6 +8508,8 @@ void RenderRecorded(SDL_Renderer *renderer, Size worldSize, Size logicalSize)
 		PropTextures.fill(nullptr);
 		RatRunTexture = nullptr;
 		RatRunState = 0;
+		for (CrowSheet &sheet : CrowSheets)
+			sheet = CrowSheet {};
 		ShadeTexture = nullptr;
 		ShadeTextureSize = {};
 		ShadeFailed = false;
