@@ -6032,6 +6032,22 @@ float FireLightKept(float rise)
  * of their glow in those columns. A house's outer walls (the tiles that stop light) count from their own floor: what
  * stands in front of them is a porch, a door or a lamp, not more of the house.
  */
+/** @brief The tile at the front corner of the smithy's shed, in front of the forge (TownFires). */
+constexpr Point SmithyShedCorner { 64, 62 };
+
+/** @brief A tile in town you can walk on with a roof drawn over it (the smithy's shed): it has blocks above its floor. */
+bool Covered(Point tile)
+{
+	if (TileHasAny(tile, TileProperties::Solid) || light::Blocks(tile.x, tile.y))
+		return false;
+	const MICROS &micros = DPieceMicros[dPiece[tile.x][tile.y]];
+	for (int i = 2; i < MicroTileLen; i++) {
+		if (micros.mt[i].hasValue())
+			return true;
+	}
+	return false;
+}
+
 int FrontTileBelow(const Draw &draw)
 {
 	constexpr int Step = TILE_HEIGHT / 2;
@@ -6051,11 +6067,35 @@ int FrontTileBelow(const Draw &draw)
 		else
 			tile.y++;
 		right = !right;
-		if (!InDungeonBounds(tile) || !TileHasAny(tile, TileProperties::Solid))
+		// Under the house's own roof still (the smithy's shed in front of it): its front is further on.
+		if (!InDungeonBounds(tile) || (!TileHasAny(tile, TileProperties::Solid) && !Covered(tile)))
 			break;
 		inFront++;
 	}
 	return std::max(inFront - 1, 0) * Step;
+}
+
+/** @brief How much further down than its own floor an overhead piece counts its height from: enough that all of it is above the fires' light. */
+constexpr int OverheadBack = 4 * TILE_HEIGHT;
+
+/**
+ * @brief Whether a piece in town is overhead, the outside of a roof over a tile you can walk on (the smithy's shed): drawn
+ * by that tile above its floor, or by the shed's corner. Its outer face is turned away
+ * from any fire under it, so it takes none of their light (Curtis 2026-11-29: a column of the forge's light on the
+ * smithy's roof). Measured from their own floors, such pieces counted as low on a wall and kept the forge's light.
+ */
+bool OverheadPiece(const Draw &draw)
+{
+	// How high the piece's bottom is above its tile's floor, in game pixels.
+	const float rise = static_cast<float>(draw.tileOrigin.y - (draw.y + draw.height - 1)) - HalfTileHeight;
+	if (rise < HalfTileHeight)
+		return false;
+	if (Covered(draw.cell))
+		return true;
+	// The corner of the smithy's shed in front of the forge: its tile's left half draws nothing above its floor but the
+	// shed's roof (thatch from the eave up), yet as an outer wall it counts from its own floor and kept the forge's light
+	// in a column (Curtis 2026-11-29).
+	return draw.cell == SmithyShedCorner && !IsRightColumn(draw);
 }
 
 /**
@@ -6724,7 +6764,7 @@ Shading LightFor(const Draw &draw, const std::array<float, 3> &tint)
 		else
 			shading = WallLight(draw.cell, right);
 		if (leveltype == DTYPE_TOWN)
-			FireLightUp(shading, draw, -FrontTileBelow(draw));
+			FireLightUp(shading, draw, OverheadPiece(draw) ? -OverheadBack : -FrontTileBelow(draw));
 		return shading;
 	}
 	float wx;
