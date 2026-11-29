@@ -4338,7 +4338,7 @@ const WaterMask &WaterMaskOf(int piece)
 	return mask;
 }
 
-// The crack in Tristram's ground that leads down to the Hive (Hellfire), east of the stream (Curtis
+// The crack in Tristram's ground that leads down to Hell, south-west by Pepin's (Curtis
 // 2026-11-28: "for a crack in the earth to HELL this should have a little more JUICE"). Its art paints it red inside
 // and nothing more; here the fire down in it lives: a slow glow of magma moving along it and breathing, its red light
 // on the ground, people and smoke round it, embers and smoke rising out of it, steam where the rain falls into it, and
@@ -4367,17 +4367,55 @@ struct HellCrackState {
 };
 HellCrackState HellCrack;
 
-/** @brief Where the Hive's way in is in town (tiles): Hellfire's pieces for it, open or closed, all lie in here. */
-constexpr int CrackX0 = 74;
-constexpr int CrackX1 = 88;
-constexpr int CrackY0 = 56;
-constexpr int CrackY1 = 69;
-
 /** @brief Red-hot in the town's colours: strongly red, far more than it is green or blue (the town has no other such colour there). */
 bool IsCrackHot(const SDL_Color &c)
 {
 	return c.r >= 72 && 10 * c.r >= 18 * std::max(c.g, c.b);
 }
+
+/** @brief A red-hot pixel of a piece's floor: where in its picture, and how hot (0 to 1). */
+struct HotPixel {
+	uint8_t x;
+	uint8_t y;
+	float heat;
+};
+
+/** @brief The red-hot floor pixels of each piece round the crack, read once from its picture. */
+std::unordered_map<int, std::vector<HotPixel>> PieceHeat;
+const void *PieceHeatCels = nullptr;
+
+const std::vector<HotPixel> &HotPixelsOf(int piece)
+{
+	if (PieceHeatCels != pDungeonCels.get()) {
+		PieceHeat.clear();
+		PieceHeatCels = pDungeonCels.get();
+	}
+	auto [it, inserted] = PieceHeat.try_emplace(piece);
+	if (!inserted)
+		return it->second;
+	const SDLSurfaceUniquePtr picture = PieceFloorPicture(piece);
+	for (int py = 0; py < DunFrameHeight; py++) {
+		const uint8_t *row = static_cast<const uint8_t *>(picture->pixels) + static_cast<ptrdiff_t>(py) * picture->pitch;
+		for (int px = 0; px < 2 * DunFrameWidth; px++) {
+			if (row[px] == 0)
+				continue;
+			const SDL_Color &c = logical_palette[row[px]];
+			if (IsCrackHot(c))
+				it->second.push_back({ static_cast<uint8_t>(px), static_cast<uint8_t>(py), std::min((static_cast<float>(c.r) - 40.F) / 160.F, 1.F) });
+		}
+	}
+	return it->second;
+}
+
+/**
+ * @brief Where the crack is in town (tiles): the way down to Hell, south-west by Pepin's, open once a hero has been
+ * down to Hell (until then the game lays plain ground over it). It was first looked for at the Hive's way in by the
+ * stream, so it was never found (Curtis 2026-11-29: "why no hell portal effect?").
+ */
+constexpr int CrackX0 = 32;
+constexpr int CrackX1 = 49;
+constexpr int CrackY0 = 72;
+constexpr int CrackY1 = 85;
 
 /** @brief Finds the crack's hot parts in the game's own picture of the pieces there, once (and again if they change). */
 void FindHellCrack()
@@ -4399,51 +4437,84 @@ void FindHellCrack()
 	crack.hot.clear();
 	crack.found = false;
 	// The hot pixels, gathered into small patches fixed to the ground: for each, the sum of where its hot pixels are,
-	// of how hot they are, how many of them there are, and how many pixels of floor it has in all.
+	// of how hot they are, and how many of them there are.
 	constexpr int Patch = 6;
-	std::unordered_map<int64_t, std::array<float, 5>> patches;
+	constexpr float PatchArea = Patch * Patch;
+	const auto cellOf = [](int cx, int cy) { return (static_cast<int64_t>(cx) << 32) ^ static_cast<int64_t>(static_cast<uint32_t>(cy)); };
+	std::unordered_map<int64_t, std::array<float, 4>> patches;
 	for (int x = CrackX0; x <= CrackX1; x++) {
 		for (int y = CrackY0; y <= CrackY1; y++) {
 			const int piece = dPiece[x][y];
 			if (piece < 0)
 				continue;
-			const SDLSurfaceUniquePtr picture = PieceFloorPicture(piece);
+			const std::vector<HotPixel> &hot = HotPixelsOf(piece);
+			if (hot.empty())
+				continue;
 			// The game draws a piece's floor a pixel lower than its middle says (as OnWater).
 			const Vec corner = TileCentre({ x, y }) - Vec { static_cast<float>(DunFrameWidth), DunFrameHeight / 2.F - 1 };
-			for (int py = 0; py < DunFrameHeight; py++) {
-				const uint8_t *row = static_cast<const uint8_t *>(picture->pixels) + static_cast<ptrdiff_t>(py) * picture->pitch;
-				for (int px = 0; px < 2 * DunFrameWidth; px++) {
-					if (row[px] == 0)
+			for (const HotPixel &pixel : hot) {
+				const Vec at = corner + Vec { pixel.x + 0.5F, pixel.y + 0.5F };
+				std::array<float, 4> &sum = patches[cellOf(static_cast<int>(std::floor(at.x / Patch)), static_cast<int>(std::floor(at.y / Patch)))];
+				sum[0] += at.x;
+				sum[1] += at.y;
+				sum[2] += pixel.heat;
+				sum[3] += 1;
+			}
+		}
+	}
+	// Where at least a quarter of the patch is red-hot, and a few pixels of it.
+	std::unordered_map<int64_t, int> group;
+	for (const auto &[cell, sum] : patches) {
+		if (sum[3] >= 3 && sum[3] >= PatchArea * 0.25F)
+			group[cell] = -1;
+	}
+	// Patches a step or two apart belong together; the biggest such group is the crack, and a stray red pixel never is.
+	int best = -1;
+	size_t bestSize = 0;
+	int groups = 0;
+	std::vector<int64_t> stack;
+	for (auto &[cell, id] : group) {
+		if (id >= 0)
+			continue;
+		const int mine = groups++;
+		size_t size = 0;
+		id = mine;
+		stack.assign(1, cell);
+		while (!stack.empty()) {
+			const int64_t at = stack.back();
+			stack.pop_back();
+			size++;
+			const int cx = static_cast<int>(at >> 32);
+			const int cy = static_cast<int32_t>(static_cast<uint32_t>(at));
+			for (int dx = -2; dx <= 2; dx++) {
+				for (int dy = -2; dy <= 2; dy++) {
+					const auto near = group.find(cellOf(cx + dx, cy + dy));
+					if (near == group.end() || near->second >= 0)
 						continue;
-					const Vec at = corner + Vec { px + 0.5F, py + 0.5F };
-					const int64_t cell = (static_cast<int64_t>(std::floor(at.x / Patch)) << 32) ^ static_cast<int64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(at.y / Patch))));
-					std::array<float, 5> &sum = patches[cell];
-					sum[4] += 1;
-					const SDL_Color &c = logical_palette[row[px]];
-					if (!IsCrackHot(c))
-						continue;
-					sum[0] += at.x;
-					sum[1] += at.y;
-					sum[2] += std::min((static_cast<float>(c.r) - 40.F) / 160.F, 1.F);
-					sum[3] += 1;
+					near->second = mine;
+					stack.push_back(near->first);
 				}
 			}
+		}
+		if (size > bestSize) {
+			bestSize = size;
+			best = mine;
 		}
 	}
 	float weight = 0;
 	Vec middle {};
-	for (const auto &[cell, sum] : patches) {
-		(void)cell;
-		// Where at least a quarter of the patch is red-hot, and a few pixels of it: a stray red pixel is not the crack.
-		if (sum[3] < 3 || sum[3] < sum[4] * 0.25F)
+	for (const auto &[cell, id] : group) {
+		if (id != best)
 			continue;
-		const float heat = std::clamp(sum[2] / sum[3] * std::min(sum[3] / (sum[4] * 0.6F), 1.F), 0.2F, 1.F);
+		const std::array<float, 4> &sum = patches[cell];
+		const float heat = std::clamp(sum[2] / sum[3] * std::min(sum[3] / (PatchArea * 0.6F), 1.F), 0.2F, 1.F);
 		const Vec at = Vec { sum[0], sum[1] } * (1 / sum[3]);
 		crack.hot.push_back({ at, heat, 0 });
 		middle = middle + at * heat;
 		weight += heat;
 	}
-	if (crack.hot.size() < 4 || weight <= 0) {
+	// A real crack is long: a little group of red is something else (a cloak, a flower).
+	if (crack.hot.size() < 8 || weight <= 0) {
 		crack.hot.clear();
 		return;
 	}
