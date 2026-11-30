@@ -259,6 +259,11 @@ bool Open(Point tile)
 	return InDungeonBounds(tile) && IsTileNotSolid(tile) && dObject[tile.x][tile.y] == 0;
 }
 
+/** @brief The graveyard's tiles, corner to corner: right of the Cathedral (its door 25, 29) on screen, its stones round
+ * 26..40, 10..16, the crypt's grave (36, 24) and the Catacombs' way down (49, 21) at its far edge. */
+constexpr Point GraveyardFrom { 24, 4 };
+constexpr Point GraveyardTo { 52, 32 };
+
 void FindPerches()
 {
 	Perches.clear();
@@ -297,15 +302,20 @@ void FindPerches()
 		for (int y = y0; y <= y1; y++) {
 			const Point tile { x, y };
 			const Tops &tops = solids[static_cast<size_t>(x) * MAXDUNY + y];
+			// The graveyard by the Cathedral, with the Catacombs' way down at its edge (Curtis 2026-11-30): grave stones
+			// and the low stones round it are good there too, even with the church behind them.
+			const bool graveyard = x >= GraveyardFrom.x && x <= GraveyardTo.x && y >= GraveyardFrom.y && y <= GraveyardTo.y;
 			int best = -1;
-			int bestUp = std::max(lowest, 24);
+			int bestUp = graveyard ? 8 : std::max(lowest, 24);
 			for (int column = 6; column < 58; column++) {
 				const int up = tops[static_cast<size_t>(column)];
 				if (up <= bestUp)
 					continue;
+				// Flat for the width of a crow's feet; a grave stone's top is narrower and a little rounded.
 				bool flat = true;
-				for (int dx = -3; dx <= 3; dx++) {
-					if (std::abs(tops[static_cast<size_t>(column + dx)] - up) > 2)
+				const int half = graveyard ? 2 : 3;
+				for (int dx = -half; dx <= half; dx++) {
+					if (std::abs(tops[static_cast<size_t>(column + dx)] - up) > (graveyard ? 3 : 2))
 						flat = false;
 				}
 				if (flat) {
@@ -316,15 +326,15 @@ void FindPerches()
 			if (best < 0)
 				continue;
 			const int across = best - 32;
-			if (!InTheOpen(tile, across, bestUp, all, x1 + 1) || !AgainstTheSky(tile, across, bestUp, solids))
+			if (!InTheOpen(tile, across, bestUp, all, x1 + 1) || (!graveyard && !AgainstTheSky(tile, across, bestUp, solids)))
 				continue;
 			// Not every one: spaced out, and a few left free so the town isn't lined with them.
 			bool near = false;
 			for (const Perch &other : Perches) {
-				if (std::abs(other.x - static_cast<float>(x)) + std::abs(other.y - static_cast<float>(y)) < 4)
+				if (std::abs(other.x - static_cast<float>(x)) + std::abs(other.y - static_cast<float>(y)) < (graveyard ? 2.5F : 4.F))
 					near = true;
 			}
-			if (near || Hash(static_cast<uint32_t>(x), static_cast<uint32_t>(y), 77) < 0.3F)
+			if (near || (!graveyard && Hash(static_cast<uint32_t>(x), static_cast<uint32_t>(y), 77) < 0.3F))
 				continue;
 			// Across the screen at the same depth: half a column each way along x and back along y.
 			const float shift = static_cast<float>(across) / 64;
