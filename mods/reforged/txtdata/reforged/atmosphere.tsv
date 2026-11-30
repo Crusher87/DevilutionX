@@ -55,7 +55,7 @@ town	crow_hop_ms	420		How long a hop takes, in milliseconds.
 town	crow_peck_ms	700		How long a peck takes, in milliseconds.
 town	crow_caw_ms	900		How long a caw takes, in milliseconds.
 town	crow_perch_sink	2		How far down into the top edge of a roof, post, wall or grave stone a crow sits, in game pixels, so its feet are on it and not over it.
-town	crow_perch_min	84		How high up a perch must be, in game pixels (a hero is about 75 tall): roof peaks and trees, not grave stones, fences or low walls.
+town	crow_perch_min	32		How high up a perch must be, in game pixels (a hero is about 75 tall): roof peaks, trees and wall tops, not low kerbs or rubble.
 town	crow_standin	0		TESTING ONLY: 1 draws plain stand-in birds while there is no real crow art. Leave at 0.
 town	crack_glow	1		The Hell crack (the way down to Hell by Pepin's): how bright its fire glows on the ground, rolling along it and breathing. 0 none, 1 as is, 2 twice as bright.
 town	crack_smoke	1		How much dark smoke curls up out of the Hell crack. 0 none, 1 as is, 2 twice as much.

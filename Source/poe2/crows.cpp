@@ -324,8 +324,8 @@ void FindPerches()
 		}
 	}
 	const float sink = std::clamp(atmosphere::Value("crow_perch_sink", 2.F), 0.F, 16.F);
-	// Only up high, where a bird sits (Curtis 2026-11-30): roof peaks and trees, not grave stones, fences or low walls.
-	const int lowest = static_cast<int>(std::clamp(atmosphere::Value("crow_perch_min", 84.F), 0.F, 160.F));
+	// Where a bird sits (Curtis 2026-11-30): roof peaks, trees and the tops of walls, not low kerbs or rubble.
+	const int lowest = static_cast<int>(std::clamp(atmosphere::Value("crow_perch_min", 32.F), 0.F, 160.F));
 	// The tops of things: a roof's ridge, a post, a grave stone, a wall; flat for the width of a crow's feet, and nothing
 	// in front of it.
 	for (int x = x0; x <= x1; x++) {
@@ -339,7 +339,7 @@ void FindPerches()
 			const Tops &tops = (statue ? all : solids)[static_cast<size_t>(x) * MAXDUNY + y];
 			// Every spot flat enough for a crow's feet, best first: the highest, and one standing out at an edge over one
 			// in the middle of a level run; the first that is out in the open and on the outline.
-			const int floor = graveyard ? 36 : std::max(lowest, 56);
+			const int floor = graveyard ? 32 : std::max(lowest, 24);
 			const int half = graveyard ? 2 : 3;
 			std::vector<std::pair<int, int>> spots;
 			for (int column = 6; column < 58; column++) {
