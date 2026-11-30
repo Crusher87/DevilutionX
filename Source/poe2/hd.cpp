@@ -7213,6 +7213,31 @@ void DrawCrowShadow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogica
 	SDL_SetTextureColorMod(BlobTexture, 255, 255, 255);
 }
 
+/**
+ * @brief Up on a perch, a small soft dark touch under its feet on the roof, stone or branch it stands on, so it sits on it
+ * and doesn't look laid over it (Curtis 2026-11-30).
+ */
+void DrawCrowPerchShadow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
+{
+	const crows::Sprite &crow = draw.sprite;
+	const float strength = std::clamp(atmosphere::Value("crow_perch_shadow", 0.55F), 0.F, 1.F) * crow.alpha;
+	if (!crow.perched || strength <= 0.01F || BlobTexture == nullptr)
+		return;
+	float px;
+	float py;
+	CrowFromTile(crow.x, crow.y, std::round(crow.x), std::round(crow.y), px, py);
+	const float size = std::clamp(atmosphere::Value("crow_size", 1.F), 0.4F, 2.5F);
+	const float wide = 11 * size;
+	const SDL_FPoint middle = OnScreenAt(draw.x + px, draw.y + py - crow.lift, toLogical);
+	const float unit = static_cast<float>(Scale) * toLogical;
+	const SDL_FRect where { middle.x - wide * unit / 2, middle.y - wide * unit / 5, wide * unit, wide * unit * 2 / 5 };
+	SDL_SetTextureColorMod(BlobTexture, 0, 0, 0);
+	SDL_SetTextureAlphaMod(BlobTexture, ColourByte(strength));
+	SDL_RenderCopyF(renderer, BlobTexture, nullptr, &where);
+	SDL_SetTextureAlphaMod(BlobTexture, 255);
+	SDL_SetTextureColorMod(BlobTexture, 255, 255, 255);
+}
+
 /** @brief A crow, drawn from its sheet in the light where it is (on its shape where its sheet has a shape map). */
 void DrawCrow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
 {
@@ -7225,6 +7250,7 @@ void DrawCrow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
 		return;
 	if (!crow.sky)
 		DrawCrowShadow(renderer, draw, toLogical);
+	DrawCrowPerchShadow(renderer, draw, toLogical);
 	bool own = true;
 	CrowSheet *sheet = CrowSheetFor(renderer, crow.anim, own);
 	if (sheet == nullptr || sheet->frames <= 0)
@@ -7248,15 +7274,16 @@ void DrawCrow(SDL_Renderer *renderer, const CrowDraw &draw, float toLogical)
 	const float unit = static_cast<float>(Scale) * toLogical;
 	if (!OnScreen(SDL_FRect { corner.x, corner.y, wide * unit, wide * unit }, 0))
 		return;
-	// The light where it is: on the ground the floor's; up in the air or on a roof, at least the evening sky's. A
-	// black bird is a little lifted so it reads as a bird and not a hole.
+	// The light where it is: on the ground the floor's; up in the air or on a roof, at least some of the evening sky's. A
+	// black bird is lifted only a little, so it takes the light of the roof it sits on and isn't paler than it (Curtis
+	// 2026-11-30: it looked pasted on).
 	light::Rgb here = light::At(crow.x, crow.y);
 	if (crow.sky) {
 		const light::Rgb sky = light::Sky();
-		const float share = std::clamp(atmosphere::Value("crow_sky_light", 0.85F), 0.F, 2.F);
+		const float share = std::clamp(atmosphere::Value("crow_sky_light", 0.6F), 0.F, 2.F);
 		here = { std::max(here.r, sky.r * share), std::max(here.g, sky.g * share), std::max(here.b, sky.b * share) };
 	}
-	const Colour3 light = ToColour(light::Boost(here, std::clamp(atmosphere::Value("crow_lift", 1.5F), 0.F, 4.F)));
+	const Colour3 light = ToColour(light::Boost(here, std::clamp(atmosphere::Value("crow_lift", 0.5F), 0.F, 4.F)));
 	const float u0 = static_cast<float>(frame) / static_cast<float>(sheet->frames);
 	const float u1 = static_cast<float>(frame + 1) / static_cast<float>(sheet->frames);
 	const float v0 = static_cast<float>(crow.way) / crows::Ways;

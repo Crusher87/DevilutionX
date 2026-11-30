@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -185,8 +186,9 @@ void TopsOf(Point tile, Tops &tops, Tops &solid)
 				bit = word * 64 + static_cast<int>(std::bit_width(bits)) - 1;
 		}
 		if (bit >= 32) {
-			// A piece's bottom row is 16 under the floor's middle in the first row up, 32 more each row after.
-			tops[x] = bit - 32 - 16 + 1;
+			// The first row up starts at the top of the floor, 16 over its middle, and each row after 32 higher (it was
+			// put a row too low, and the crows sat just under the peaks: Curtis 2026-11-30).
+			tops[x] = bit - 16 + 1;
 			int under = 0;
 			for (int d = 1; d <= 10; d++)
 				under += Drawn(columns[x], bit - d) ? 1 : 0;
@@ -226,11 +228,13 @@ bool InTheOpen(Point tile, int across, int up, std::vector<Tops> &all, int width
 }
 
 /**
- * @brief Whether a point on screen (as InTheOpen takes it) is a top against the sky, where a bird would sit: no solid
- * thing behind it (drawn earlier, higher up the screen) reaches up past it there. A roof's ridge or a gable's tip is;
- * the edge of one row of thatch half way down a roof, with the rest of the roof behind it, is not.
+ * @brief Whether a point on screen (as InTheOpen takes it) is on the outline of whatever it stands on, against what lies
+ * behind it: nothing drawn behind it (earlier, higher up the screen), solid or not, reaches up past it there. A roof's
+ * ridge, the tip of a gable, the rim of a tower's roof seen against the ground, the top of a statue; not a spot just under
+ * a ridge, half way up a roof or in the middle of a broad top, where a black bird is lost against the thatch (Curtis
+ * 2026-11-30: right on the peak, near the edge, where it is easily seen).
  */
-bool AgainstTheSky(Point tile, int across, int up, std::vector<Tops> &solids)
+bool OnTheOutline(Point tile, int across, int up, std::vector<Tops> &all)
 {
 	for (int a = 0; a <= 8; a++) {
 		for (int b = 0; b <= 8; b++) {
@@ -241,17 +245,38 @@ bool AgainstTheSky(Point tile, int across, int up, std::vector<Tops> &solids)
 				continue;
 			const int sx = (b - a) * 32;
 			const int lift = (a + b) * 16;
-			const Tops &tops = solids[static_cast<size_t>(back.x) * MAXDUNY + back.y];
-			for (int dx = -3; dx <= 3; dx += 3) {
+			const Tops &tops = all[static_cast<size_t>(back.x) * MAXDUNY + back.y];
+			for (int dx = -4; dx <= 4; dx += 2) {
 				const int column = across + dx - sx + 32;
 				if (column < 0 || column >= 64)
 					continue;
-				if (tops[static_cast<size_t>(column)] + lift > up + 3)
+				if (tops[static_cast<size_t>(column)] + lift > up + 1)
 					return false;
 			}
 		}
 	}
 	return true;
+}
+
+/**
+ * @brief How much a spot stands out: its own top falls away within a crow's length to one side or both (the end of a
+ * ridge, a gable's tip, a corner, a post), rather than running on level (the middle of a long wall top).
+ */
+int Edge(const Tops &tops, int column, int up)
+{
+	int edge = 0;
+	for (const int side : { -1, 1 }) {
+		for (int d = 4; d <= 12; d++) {
+			const int at = column + side * d;
+			if (at < 0 || at >= 64)
+				break;
+			if (tops[static_cast<size_t>(at)] < up - 8) {
+				edge++;
+				break;
+			}
+		}
+	}
+	return edge;
 }
 
 bool Open(Point tile)
@@ -263,6 +288,11 @@ bool Open(Point tile)
  * 26..40, 10..16, the crypt's grave (36, 24) and the Catacombs' way down (49, 21) at its far edge. */
 constexpr Point GraveyardFrom { 24, 4 };
 constexpr Point GraveyardTo { 52, 32 };
+/** @brief The statue over the Crypt's way down, at the graveyard's edge: a crow sits right on its top, the round of its
+ * head or the ball on a post (Curtis 2026-11-30), though the rest of it stands up behind. Its pieces are those
+ * TownOpenGrave and TownCloseGrave lay, 34..37, 21..24. */
+constexpr Point StatueFrom { 33, 20 };
+constexpr Point StatueTo { 38, 25 };
 
 void FindPerches()
 {
@@ -295,39 +325,59 @@ void FindPerches()
 	}
 	const float sink = std::clamp(atmosphere::Value("crow_perch_sink", 2.F), 0.F, 16.F);
 	// Only up high, where a bird sits (Curtis 2026-11-30): roof peaks and trees, not grave stones, fences or low walls.
-	const int lowest = static_cast<int>(std::clamp(atmosphere::Value("crow_perch_min", 56.F), 0.F, 160.F));
+	const int lowest = static_cast<int>(std::clamp(atmosphere::Value("crow_perch_min", 84.F), 0.F, 160.F));
 	// The tops of things: a roof's ridge, a post, a grave stone, a wall; flat for the width of a crow's feet, and nothing
 	// in front of it.
 	for (int x = x0; x <= x1; x++) {
 		for (int y = y0; y <= y1; y++) {
 			const Point tile { x, y };
-			const Tops &tops = solids[static_cast<size_t>(x) * MAXDUNY + y];
 			// The graveyard by the Cathedral, with the Catacombs' way down at its edge (Curtis 2026-11-30): grave stones
-			// and the low stones round it are good there too, even with the church behind them.
+			// and the low stones round it are good there too, and the Crypt's statue. Its carving is too fine to count as
+			// solid, so its tops are all it draws.
 			const bool graveyard = x >= GraveyardFrom.x && x <= GraveyardTo.x && y >= GraveyardFrom.y && y <= GraveyardTo.y;
-			int best = -1;
-			int bestUp = graveyard ? 8 : std::max(lowest, 24);
+			const bool statue = x >= StatueFrom.x && x <= StatueTo.x && y >= StatueFrom.y && y <= StatueTo.y;
+			const Tops &tops = (statue ? all : solids)[static_cast<size_t>(x) * MAXDUNY + y];
+			// Every spot flat enough for a crow's feet, best first: the highest, and one standing out at an edge over one
+			// in the middle of a level run; the first that is out in the open and on the outline.
+			const int floor = graveyard ? 36 : std::max(lowest, 56);
+			const int half = graveyard ? 2 : 3;
+			std::vector<std::pair<int, int>> spots;
 			for (int column = 6; column < 58; column++) {
 				const int up = tops[static_cast<size_t>(column)];
-				if (up <= bestUp)
+				if (up <= floor)
 					continue;
-				// Flat for the width of a crow's feet; a grave stone's top is narrower and a little rounded.
+				// Flat for the width of a crow's feet; a grave stone's or a statue's top is narrower and a little rounded.
 				bool flat = true;
-				const int half = graveyard ? 2 : 3;
 				for (int dx = -half; dx <= half; dx++) {
-					if (std::abs(tops[static_cast<size_t>(column + dx)] - up) > (graveyard ? 3 : 2))
+					if (std::abs(tops[static_cast<size_t>(column + dx)] - up) > (statue ? 4 : graveyard ? 3 : 2))
 						flat = false;
 				}
-				if (flat) {
-					best = column;
-					bestUp = up;
+				// And the top there: nothing of its own higher right beside it, so not the side of a ridge or a dome.
+				for (int dx = -5; dx <= 5 && flat; dx++) {
+					if (tops[static_cast<size_t>(std::clamp(column + dx, 0, 63))] > up + 3)
+						flat = false;
 				}
+				if (flat)
+					spots.emplace_back(up + 6 * Edge(tops, column, up), column);
+			}
+			std::sort(spots.begin(), spots.end(), std::greater<>());
+			int best = -1;
+			int bestUp = 0;
+			for (size_t k = 0; k < spots.size() && k < 12; k++) {
+				const int column = spots[k].second;
+				const int up = tops[static_cast<size_t>(column)];
+				// Against what is behind it; but a grave stone or a low stone in the graveyard may have the church behind
+				// it, and the statue its own wings.
+				const bool anyBack = statue || (graveyard && up < 90);
+				if (!InTheOpen(tile, column - 32, up, all, x1 + 1) || (!anyBack && !OnTheOutline(tile, column - 32, up, all)))
+					continue;
+				best = column;
+				bestUp = up;
+				break;
 			}
 			if (best < 0)
 				continue;
 			const int across = best - 32;
-			if (!InTheOpen(tile, across, bestUp, all, x1 + 1) || (!graveyard && !AgainstTheSky(tile, across, bestUp, solids)))
-				continue;
 			// Not every one: spaced out, and a few left free so the town isn't lined with them.
 			bool near = false;
 			for (const Perch &other : Perches) {
@@ -1069,6 +1119,7 @@ void MakeFrame()
 		const bool overGround = InDungeonBounds(under) && IsTileNotSolid(under);
 		const bool onPerch = crow.state == State::Sitting && crow.lift > 0;
 		sprite.shadow = overGround && !onPerch ? std::clamp(1 - crow.lift / 180, 0.F, 1.F) : 0.F;
+		sprite.perched = crow.state == State::Sitting && crow.lift > 2;
 		sprite.id = crow.id;
 		Frame.push_back(sprite);
 	}

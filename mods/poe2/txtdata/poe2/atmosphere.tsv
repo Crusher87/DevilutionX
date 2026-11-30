@@ -44,8 +44,9 @@ town	crow_caw	1		How often crows caw: 0 never, 1 now and then, 2 twice as often.
 town	crow_caw_volume	0.45		How loud a caw is close by, 0 to 1 (further off is quieter). Needs recordings: assets\sounds\crow1.wav to crow8.wav (or .mp3).
 town	crow_caw_reach	20		How far off a caw is still heard, in tiles.
 town	crow_shadow	0.45		How dark a crow's shadow on the ground is: 0 none, 1 darkest. Fainter and wider the higher it flies.
-town	crow_lift	1.5		How much brighter than the light where it is a crow is drawn, in light levels (a black bird on a dark ground isn't seen at all).
-town	crow_sky_light	0.85		Up in the air or on a roof a crow takes at least this share of the evening sky's light.
+town	crow_perch_shadow	0.55		How dark the small touch of shadow under a crow's feet is when it sits up on a roof, stone or branch, so it sits on it and doesn't look pasted on: 0 none, 1 darkest.
+town	crow_lift	0.5		How much brighter than the light where it is a crow is drawn, in light levels (a black bird on a dark ground isn't seen at all).
+town	crow_sky_light	0.6		Up in the air or on a roof a crow takes at least this share of the evening sky's light.
 town	crow_shape	1		How strongly a crow with a shape map is lit by its shape: 0 flat, 1 as the rat, 2 twice.
 town	crow_fps	24		Frames a second the crows' loops are played at (flying, gliding, standing).
 town	crow_takeoff_ms	650		How long a take off takes, in milliseconds.
@@ -54,7 +55,7 @@ town	crow_hop_ms	420		How long a hop takes, in milliseconds.
 town	crow_peck_ms	700		How long a peck takes, in milliseconds.
 town	crow_caw_ms	900		How long a caw takes, in milliseconds.
 town	crow_perch_sink	2		How far down into the top edge of a roof, post, wall or grave stone a crow sits, in game pixels, so its feet are on it and not over it.
-town	crow_perch_min	56		How high up a perch must be, in game pixels (a hero is about 75 tall): roof peaks and trees, not grave stones, fences or low walls.
+town	crow_perch_min	84		How high up a perch must be, in game pixels (a hero is about 75 tall): roof peaks and trees, not grave stones, fences or low walls.
 town	crow_standin	0		TESTING ONLY: 1 draws plain stand-in birds while there is no real crow art. Leave at 0.
 town	crack_glow	1		The Hell crack (the way down to Hell by Pepin's): how bright its fire glows on the ground, rolling along it and breathing. 0 none, 1 as is, 2 twice as bright.
 town	crack_smoke	1		How much dark smoke curls up out of the Hell crack. 0 none, 1 as is, 2 twice as much.

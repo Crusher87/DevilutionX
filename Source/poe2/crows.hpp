@@ -83,6 +83,8 @@ struct Sprite {
 	bool sky = false;
 	/** @brief How dark its shadow on the ground under it is, 0 (none: high up, or over a roof) to 1. */
 	float shadow = 0;
+	/** @brief Sitting up on a roof, a stone or a branch: a small dark touch under its feet there, so it sits on it. */
+	bool perched = false;
 	/** @brief Its own number, for its own small differences (size, colour). */
 	uint32_t id = 0;
 };
