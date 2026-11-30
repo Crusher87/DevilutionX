@@ -225,6 +225,35 @@ bool InTheOpen(Point tile, int across, int up, std::vector<Tops> &all, int width
 	return true;
 }
 
+/**
+ * @brief Whether a point on screen (as InTheOpen takes it) is a top against the sky, where a bird would sit: no solid
+ * thing behind it (drawn earlier, higher up the screen) reaches up past it there. A roof's ridge or a gable's tip is;
+ * the edge of one row of thatch half way down a roof, with the rest of the roof behind it, is not.
+ */
+bool AgainstTheSky(Point tile, int across, int up, std::vector<Tops> &solids)
+{
+	for (int a = 0; a <= 8; a++) {
+		for (int b = 0; b <= 8; b++) {
+			if (a + b == 0)
+				continue;
+			const Point back { tile.x - a, tile.y - b };
+			if (!InDungeonBounds(back))
+				continue;
+			const int sx = (b - a) * 32;
+			const int lift = (a + b) * 16;
+			const Tops &tops = solids[static_cast<size_t>(back.x) * MAXDUNY + back.y];
+			for (int dx = -3; dx <= 3; dx += 3) {
+				const int column = across + dx - sx + 32;
+				if (column < 0 || column >= 64)
+					continue;
+				if (tops[static_cast<size_t>(column)] + lift > up + 3)
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
 bool Open(Point tile)
 {
 	return InDungeonBounds(tile) && IsTileNotSolid(tile) && dObject[tile.x][tile.y] == 0;
@@ -260,6 +289,8 @@ void FindPerches()
 		}
 	}
 	const float sink = std::clamp(atmosphere::Value("crow_perch_sink", 2.F), 0.F, 16.F);
+	// Only up high, where a bird sits (Curtis 2026-11-30): roof peaks and trees, not grave stones, fences or low walls.
+	const int lowest = static_cast<int>(std::clamp(atmosphere::Value("crow_perch_min", 56.F), 0.F, 160.F));
 	// The tops of things: a roof's ridge, a post, a grave stone, a wall; flat for the width of a crow's feet, and nothing
 	// in front of it.
 	for (int x = x0; x <= x1; x++) {
@@ -267,7 +298,7 @@ void FindPerches()
 			const Point tile { x, y };
 			const Tops &tops = solids[static_cast<size_t>(x) * MAXDUNY + y];
 			int best = -1;
-			int bestUp = 24;
+			int bestUp = std::max(lowest, 24);
 			for (int column = 6; column < 58; column++) {
 				const int up = tops[static_cast<size_t>(column)];
 				if (up <= bestUp)
@@ -285,7 +316,7 @@ void FindPerches()
 			if (best < 0)
 				continue;
 			const int across = best - 32;
-			if (!InTheOpen(tile, across, bestUp, all, x1 + 1))
+			if (!InTheOpen(tile, across, bestUp, all, x1 + 1) || !AgainstTheSky(tile, across, bestUp, solids))
 				continue;
 			// Not every one: spaced out, and a few left free so the town isn't lined with them.
 			bool near = false;
@@ -557,8 +588,8 @@ int PickPerch(const Crow &crow, float far)
 		}
 	}
 	// Open ground now and then (they feed there), made a perch of its own while it is used.
-	const float groundShare = Num("crow_ground", 0.35F, 0.F, 1.F);
-	if (best < 0 || Roll() < groundShare) {
+	const float groundShare = Num("crow_ground", 0.F, 0.F, 1.F);
+	if (groundShare > 0 && (best < 0 || Roll() < groundShare)) {
 		for (int attempt = 0; attempt < 24; attempt++) {
 			const float angle = Roll() * 2 * Pi;
 			const float distance = Between(std::max(far, 7.F), 14);
@@ -683,7 +714,7 @@ void SitDown(Crow &crow)
 	crow.x = crow.tx;
 	crow.y = crow.ty;
 	crow.left = Between(15000, 60000);
-	crow.fidget = Between(1500, 5000);
+	crow.fidget = Between(4000, 9000);
 	crow.startle = -1;
 	Play(crow, Anim::Stand, 1);
 }
@@ -768,7 +799,8 @@ void Sit(Crow &crow, float ms)
 	crow.fidget -= ms;
 	if (crow.fidget > 0)
 		return;
-	crow.fidget = Between(2000, 7000);
+	// Calm (Curtis 2026-11-30: they twitched like tweakers): long still spells, a small turn now and then.
+	crow.fidget = Between(5000, 14000);
 	const float pick = Roll();
 	if (crow.lift <= 0 && pick < 0.45F) {
 		Play(crow, Anim::Peck, Num("crow_peck_ms", 700.F, 200.F, 3000.F));
@@ -787,7 +819,7 @@ void Sit(Crow &crow, float ms)
 		}
 	} else if (pick < 0.85F) {
 		// A look round.
-		crow.heading += Between(-1.6F, 1.6F);
+		crow.heading += (Roll() < 0.5F ? -1.F : 1.F) * Between(0.3F, 0.5F);
 	} else if (MayCaw(1.F)) {
 		Play(crow, Anim::Caw, Num("crow_caw_ms", 900.F, 300.F, 3000.F));
 		SoundCaw(crow.x, crow.y);
