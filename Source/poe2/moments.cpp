@@ -18,6 +18,7 @@
 #include "monster.h"
 #include "player.h"
 #include "poe2/atmosphere.hpp"
+#include "poe2/crows.hpp"
 #include "poe2/props.hpp"
 
 namespace devilution::moments {
@@ -403,6 +404,7 @@ void Reset()
 	Shimmers.fill(0);
 	AnyShimmer = false;
 	props::Reset();
+	crows::Reset();
 }
 
 } // namespace devilution::moments

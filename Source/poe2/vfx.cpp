@@ -51,6 +51,7 @@
 #include "poe2/atmosphere.hpp"
 #include "poe2/bound_demons.hpp"
 #include "poe2/camera_shake.hpp"
+#include "poe2/crows.hpp"
 #include "poe2/defenses.hpp"
 #include "poe2/floor_chests.hpp"
 #include "poe2/hd_light.hpp"
@@ -6419,6 +6420,7 @@ void AdvanceAir(float ms)
 	// The moments' news of this frame, for the dust (taken here so none of it waits for a floor that has dust).
 	moments::Advance(ms);
 	props::Advance(ms);
+	crows::Advance(ms);
 	QuietJustStarted = moments::TakeQuietStarted();
 	DoorsJustOpened.clear();
 	int doorX;
