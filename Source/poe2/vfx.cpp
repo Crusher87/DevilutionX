@@ -4053,7 +4053,7 @@ void AdvanceDrips(float ms)
 			// lie all along the town's walls, so they go in with the glow and not the floor's own pass, which would then
 			// have to cover the whole view.
 			if (drip.land <= 0)
-				AddRing(drip.pos, 1, drip.sky ? 5.F : 7.F, 650, 1.2F, InLight({ drip.colour.r / 255.F, drip.colour.g / 255.F, drip.colour.b / 255.F }, light), (drip.sky ? 0.14F : 0.3F) * bright, false, !drip.sky);
+				AddRing(drip.pos, 1, drip.sky ? 4.F : 7.F, drip.sky ? 420.F : 650.F, 1.2F, InLight({ drip.colour.r / 255.F, drip.colour.g / 255.F, drip.colour.b / 255.F }, light), (drip.sky ? 0.1F : 0.3F) * bright, false, !drip.sky);
 			for (int k = 0; k < 2; k++) {
 				Particle p;
 				p.pos = drip.pos;
@@ -4930,13 +4930,14 @@ void AdvanceRoofDrips(float ms)
 	}
 	const std::array<float, 3> tint = atmosphere::Colour("rain_colour", { 0.74F, 0.82F, 0.95F });
 	const Rgb water { static_cast<uint8_t>(255 * tint[0]), static_cast<uint8_t>(255 * tint[1]), static_cast<uint8_t>(255 * tint[2]) };
-	// In the rain the edges run; after it, the roofs drain more and more slowly as they dry.
-	const float flow = std::max(2.5F * weather::Current().strength, wet * wet) * rate;
+	// In the rain the edges run; after it, the roofs drain more and more slowly as they dry. Each spot drips only now and
+	// then, a drop every few seconds at most (Curtis 2026-12-01: a ring at every spot at once was "way too much").
+	const float flow = std::max(0.8F * weather::Current().strength, wet * wet) * rate;
 	for (EaveDrip &spot : EaveDrips) {
 		spot.wait -= ms;
 		if (spot.wait > 0)
 			continue;
-		const float gather = Random(500, 1800) / std::max(flow, 0.04F);
+		const float gather = Random(1200, 4500) / std::max(flow, 0.04F);
 		if (!OutOfView(spot.pos - Vec { 0, spot.top * 0.5F }, spot.top * 0.5F + 20))
 			Drips.push_back({ spot.pos, spot.top, 0, water, false, spot.land, true });
 		spot.wait = gather;
