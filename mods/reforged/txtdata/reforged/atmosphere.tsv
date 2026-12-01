@@ -64,7 +64,7 @@ town	crack_haze	1		How much the air over the Hell crack wavers in its heat. 0 no
 town	crack_light	1.5		How strongly the Hell crack's fire lights the ground and people round it red. 0 none, 1.5 as is, 3 twice as strong.
 town	crack_surge_s	15		About how many seconds between the Hell crack's surges, when its fire heaves up and belches smoke.
 town	crack_shadow_s	30		About how many seconds between shadows sliding along under the Hell crack's glow, as if something passed beneath. 0 never.
-town	roof_drips	1.2		How fast water drips off the town's roof edges (all along the eaves and gables of the houses, the cathedral and the tomb): 1 is about a drop a second from each spot just after rain, faster while it rains, slowing as the roofs dry.
+town	roof_drips	1.2		How fast water drips off the town's roof edges (all along the eaves and gables of the houses, the cathedral and the tomb): 1 is a drop every 1 to 5 seconds from each spot while it rains and just after, slowing as the roofs dry.
 town	town_fog	30		How many patches of low mist lie by the stream and between the graves at once (idea 18); half as many again when the ground is wet. 0 none.
 town	town_fog_alpha	0.14		How thick each patch of that mist is: 0.05 barely there, 0.15 heavy.
 town	town_fog_colour	0.72 0.78 0.86		That mist's own colour, red green blue, before the light on it colours it.
