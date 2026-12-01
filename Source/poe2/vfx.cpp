@@ -3590,6 +3590,10 @@ struct Drip {
 	float vz;
 	Rgb colour;
 	bool blood;
+	/** @brief Where it stops falling, over its floor point: above 0 for a drop off a dormer, which lands on the roof below. */
+	float land = 0;
+	/** @brief Off a roof in the open: the night sky lights it a little wherever no lamp does. */
+	bool sky = false;
 };
 std::vector<Drip> Drips;
 
@@ -3649,6 +3653,18 @@ Rgb InLight(const std::array<float, 3> &colour, const hd::light::Rgb &light)
 	const float bright = std::max(BrightnessOf(light), 0.001F);
 	const auto channel = [&](float c, float l) { return static_cast<uint8_t>(std::clamp(255.F * c * l / bright, 0.F, 255.F)); };
 	return { channel(colour[0], light.r), channel(colour[1], light.g), channel(colour[2], light.b) };
+}
+
+/** @brief The light on a drip where it is: a drop off a roof in the open also catches the night sky. */
+hd::light::Rgb DripLight(const Drip &drip)
+{
+	hd::light::Rgb light = LightOf(drip.pos);
+	if (drip.sky) {
+		light.r += 0.16F;
+		light.g += 0.18F;
+		light.b += 0.24F;
+	}
+	return light;
 }
 
 float SmoothStep(float edge0, float edge1, float x)
@@ -4021,7 +4037,7 @@ void AdvanceDrips(float ms)
 		Drip &drip = Drips[i];
 		drip.vz -= 700 * dt;
 		drip.z += drip.vz * dt;
-		if (drip.z > 0) {
+		if (drip.z > drip.land) {
 			i++;
 			continue;
 		}
@@ -4032,12 +4048,17 @@ void AdvanceDrips(float ms)
 			else
 				AddRing(drip.pos, 1, 4, 900, 0, drip.colour, 0.6F, true, true, true);
 		} else {
-			const hd::light::Rgb light = LightOf(drip.pos);
+			const hd::light::Rgb light = DripLight(drip);
 			const float bright = std::min(BrightnessOf(light), 1.2F);
-			AddRing(drip.pos, 1, 7, 650, 1.2F, InLight({ drip.colour.r / 255.F, drip.colour.g / 255.F, drip.colour.b / 255.F }, light), 0.3F * bright, false, true);
+			// On the ground a ring spreads where it hits; on a roof's thatch or slates it only breaks up. A roof's rings
+			// lie all along the town's walls, so they go in with the glow and not the floor's own pass, which would then
+			// have to cover the whole view.
+			if (drip.land <= 0)
+				AddRing(drip.pos, 1, drip.sky ? 5.F : 7.F, 650, 1.2F, InLight({ drip.colour.r / 255.F, drip.colour.g / 255.F, drip.colour.b / 255.F }, light), (drip.sky ? 0.14F : 0.3F) * bright, false, !drip.sky);
 			for (int k = 0; k < 2; k++) {
 				Particle p;
 				p.pos = drip.pos;
+				p.z = drip.land;
 				p.vel = { Random(-12, 12), Random(-6, 6) };
 				p.vz = Random(30, 55);
 				p.gravity = 320;
@@ -4860,34 +4881,67 @@ float Wetness()
 }
 
 /**
- * @brief Water runs off the roofs (idea 23): drops fall from the eaves over the lamps and lit windows, where there is
- * light to see them by, while the ground is wet: in the rain and for a few minutes after it stops.
+ * @brief A spot water drips from, under a roof's edge in town (Curtis 2026-11-30, nine pictures with every eave and gable
+ * edge he wants it to drip from marked in red: "they should fall and hit the ground"). Measured from his marks against
+ * the town's art: the floor point its drops fall to, in tiles, how high over that the edge is, and where they stop, in
+ * tiles stood upright (above 0 for a dormer's edge, whose drops land on the roof below it).
+ */
+struct EaveSpot {
+	float x;
+	float y;
+	float top;
+	float land;
+};
+
+// clang-format off
+constexpr EaveSpot TownEaves[] = {
+#include "poe2/town_eaves.inc"
+};
+// clang-format on
+
+/** @brief An edge spot as it drips: a drop gathers there, hangs and lets go, again and again from the same place. */
+struct EaveDrip {
+	Vec pos;
+	float top;
+	float land;
+	/** @brief How long until the drop hanging there lets go, in ms. */
+	float wait;
+	/** @brief How long that drop took to gather, in ms: it swells over the end of it. */
+	float gather;
+};
+std::vector<EaveDrip> EaveDrips;
+
+/** @brief How long a drop hanging there swells before it lets go, at most, in ms. */
+constexpr float EaveSwellMs = 900;
+
+/**
+ * @brief Water runs off the roofs while the ground is wet (idea 23). Each spot along an edge drips again and again: fast
+ * in the rain, then slower and slower as the thatch dries after it, until it stops a few minutes later. Each drop gathers
+ * and hangs a moment under the edge, falls and hits the ground (or, off a dormer, the roof below it).
  */
 void AdvanceRoofDrips(float ms)
 {
 	const float wet = Wetness();
-	const float rate = atmosphere::Value("roof_drips", 1.2F) * wet;
-	if (rate <= 0.01F)
+	const float rate = atmosphere::Value("roof_drips", 1.2F);
+	if (wet <= 0.02F || rate <= 0.01F || leveltype != DTYPE_TOWN)
 		return;
-	std::array<hd::light::Lamp, 32> lamps;
-	const int count = hd::light::Lamps(lamps.data(), static_cast<int>(lamps.size()));
+	if (EaveDrips.empty()) {
+		for (const EaveSpot &spot : TownEaves)
+			EaveDrips.push_back({ FloorToWorld(spot.x, spot.y), spot.top * TileTall, spot.land * TileTall, Random(0, 4000), 4000 });
+	}
 	const std::array<float, 3> tint = atmosphere::Colour("rain_colour", { 0.74F, 0.82F, 0.95F });
 	const Rgb water { static_cast<uint8_t>(255 * tint[0]), static_cast<uint8_t>(255 * tint[1]), static_cast<uint8_t>(255 * tint[2]) };
-	for (int i = 0; i < count; i++) {
-		const hd::light::Lamp &lamp = lamps[static_cast<size_t>(i)];
-		const float out = std::hypot(lamp.outX, lamp.outY);
-		if (out < 0.01F || OutOfView(FloorToWorld(lamp.x, lamp.y), 120))
+	// In the rain the edges run; after it, the roofs drain more and more slowly as they dry.
+	const float flow = std::max(2.5F * weather::Current().strength, wet * wet) * rate;
+	for (EaveDrip &spot : EaveDrips) {
+		spot.wait -= ms;
+		if (spot.wait > 0)
 			continue;
-		for (int n = Occurrences(rate, ms); n > 0; n--) {
-			// Along the wall the lamp hangs on, a little out from it.
-			const float along = Random(-1.6F, 1.6F);
-			const float off = Random(0.15F, 0.45F);
-			const float x = lamp.x - lamp.outY / out * along + lamp.outX / out * off;
-			const float y = lamp.y + lamp.outX / out * along + lamp.outY / out * off;
-			if (hd::light::Blocks(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))))
-				continue;
-			Drips.push_back({ FloorToWorld(x, y), (lamp.height + 0.7F) * TileTall * Random(0.95F, 1.1F), 0, water, false });
-		}
+		const float gather = Random(500, 1800) / std::max(flow, 0.04F);
+		if (!OutOfView(spot.pos - Vec { 0, spot.top * 0.5F }, spot.top * 0.5F + 20))
+			Drips.push_back({ spot.pos, spot.top, 0, water, false, spot.land, true });
+		spot.wait = gather;
+		spot.gather = gather;
 	}
 }
 
@@ -6459,6 +6513,7 @@ void ClearAir()
 	Motes.clear();
 	Wisps.clear();
 	Drips.clear();
+	EaveDrips.clear();
 	Swarms.clear();
 	SwarmScatter.clear();
 	CorpseSeenAt.clear();
@@ -12022,10 +12077,27 @@ void DrawAir()
 			SoftLine(Dark, at, tail, 1.1F, drip.colour, drip.colour, 0.8F, 0.2F);
 			continue;
 		}
-		const hd::light::Rgb light = LightOf(drip.pos);
+		const hd::light::Rgb light = DripLight(drip);
 		const float bright = std::min(BrightnessOf(light), 1.2F);
 		const Rgb colour = InLight({ drip.colour.r / 255.F, drip.colour.g / 255.F, drip.colour.b / 255.F }, light);
 		SoftLine(Glowing, at, tail, 0.9F, colour, colour, 0.45F * bright, 0.05F * bright);
+	}
+	if (!EaveDrips.empty() && Wetness() > 0.02F) {
+		const std::array<float, 3> tint = atmosphere::Colour("rain_colour", { 0.74F, 0.82F, 0.95F });
+		for (const EaveDrip &spot : EaveDrips) {
+			// The next drop gathers under the edge, swelling till it lets go.
+			const float swell = std::min(EaveSwellMs, spot.gather * 0.8F);
+			if (spot.wait > swell || swell < 120)
+				continue;
+			const Vec at = spot.pos - Vec { 0, spot.top };
+			if (OutOfView(at, 8))
+				continue;
+			const float grown = 1 - spot.wait / swell;
+			Drip still { spot.pos, spot.top, 0, {}, false, spot.land, true };
+			const hd::light::Rgb light = DripLight(still);
+			const float bright = std::min(BrightnessOf(light), 1.2F);
+			SoftDisc(Glowing, at + Vec { 0, 0.6F * grown }, 0.35F + 0.45F * grown, InLight(tint, light), 0.5F * bright * grown, false, 0.08F * bright);
+		}
 	}
 	const float t = AmbientTime * 0.001F;
 	for (const Swarm &swarm : Swarms) {
